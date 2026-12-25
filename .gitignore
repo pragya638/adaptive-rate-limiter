@@ -35,10 +35,17 @@ dist/
 coverage/
 *.tsbuildinfo
 
+# Local H2 database files
+data/
+*.mv.db
+*.trace.db
+
 # Environment and secrets
 .env
 .env.*
 !.env.example
+*.nojson.env
+*.nojson.yml
 *.pem
 *.key
 id_rsa*
@@ -46,9 +53,18 @@ id_rsa*
 # Generated evaluation artifacts
 evaluation/results/
 
+# Local runtime/demo output
+demo-output/
+browser-verification-evidence/
+backups/
+*.pid
+
 # Local merge/helper artifacts
 README_HEAD.md
 README_MASTER.md
 header.txt
 conflict_part1.txt
 fix_tm.py
+
+# Local smoke/diagnostic reports
+smoke-report-*.txt

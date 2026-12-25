@@ -1,0 +1,40 @@
+﻿# Production override for a single Ubuntu VM.
+# - Binds frontend to loopback only (Caddy publishes 80/443 publicly).
+# - Adds Caddy HTTPS reverse proxy (profile: public).
+#
+# Local dev/smoke-test (unchanged): docker compose up -d --build
+# Public VM deploy: docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile public up -d --build
+services:
+  frontend:
+    ports: !override
+      - "${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-8080}:80"
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["public"]
+    depends_on:
+      frontend:
+        condition: service_healthy
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN must be set for public HTTPS deployment}
+
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:2019/config/ >/dev/null 2>&1 || nc -z 127.0.0.1 80"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - arl-private
+
+volumes:
+  caddy-data:
+  caddy-config:
