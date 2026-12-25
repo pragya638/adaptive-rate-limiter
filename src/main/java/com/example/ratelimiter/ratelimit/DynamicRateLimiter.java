@@ -6,6 +6,7 @@ import java.util.Objects;
 
 import com.example.ratelimiter.adaptive.store.AdaptiveLimitStore;
 import com.example.ratelimiter.adaptive.store.InMemoryAdaptiveLimitStore;
+import com.example.ratelimiter.adaptive.store.LimitState;
 import com.example.ratelimiter.ratelimit.store.CounterIncrement;
 import com.example.ratelimiter.ratelimit.store.CounterStore;
 import com.example.ratelimiter.ratelimit.store.InMemoryCounterStore;
@@ -73,8 +74,10 @@ public class DynamicRateLimiter implements RateLimiter {
         boolean allowed = count <= limit;
         long remainingLong = (long) limit - count;
         int remaining = remainingLong <= 0 ? 0 : (int) Math.min(limit, remainingLong);
-        long retryAfterSeconds = allowed ? 0L : secondsUntilReset(now, windowStart);
-        return new RateLimitDecision(allowed, limit, remaining, retryAfterSeconds);
+        long resetAfterSeconds = secondsUntilReset(now, windowStart);
+        long retryAfterSeconds = allowed ? 0L : resetAfterSeconds;
+        return new RateLimitDecision(allowed, limit, remaining, retryAfterSeconds,
+                counter.degraded(), counter.failClosed(), resetAfterSeconds);
     }
 
     @Override
@@ -88,7 +91,8 @@ public class DynamicRateLimiter implements RateLimiter {
      * @return the limit actually in effect after clamping
      */
     public int updateLimit(int proposedLimit) {
-        return limitStore.updateLimit(clamp(proposedLimit));
+        LimitState state = limitStore.getState();
+        return limitStore.updateState(state.version(), clamp(proposedLimit)).value();
     }
 
     public int getCurrentLimit() {

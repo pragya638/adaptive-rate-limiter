@@ -66,7 +66,7 @@ except ImportError:
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_JAR = REPO_ROOT / "target" / "adaptive-rate-limiter-0.1.0.jar"
 ML_SERVICE_DIR = REPO_ROOT / "ml-service"
-WINDOW_SECONDS = 2.0
+WINDOW_SECONDS = OBSERVATION_INTERVAL_SECONDS
 STATUS_POLL_INTERVAL_SECONDS = 0.1
 QUIET_WARMUP_WINDOWS = 1
 SETTLE_SECONDS = 3.0
@@ -82,7 +82,7 @@ ADAPTIVE_PROPERTIES = {
     "adaptive.enabled": "true",
     "adaptive.cooldown-seconds": "0",
     "adaptive-rate-limiter.min-limit": "1",
-    "adaptive-rate-limiter.max-limit": "50",
+    "adaptive-rate-limiter.max-limit": "100",
     "adaptive-rate-limiter.initial-limit": str(ADAPTIVE_INITIAL_LIMIT),
     "adaptive-rate-limiter.increase-step": "5",
     "adaptive-rate-limiter.decrease-step": "10",

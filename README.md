@@ -53,6 +53,9 @@ The project also examines false positives, legitimate-request rejection, recover
 ```mermaid
 flowchart LR
     ApiClient --> SpringBoot[Spring Boot Backend]
+    ApiClient -->|/gateway/{id}/**| Gateway[API Gateway Filter]
+    Gateway --> Upstreams[Registered Upstream APIs]
+    Gateway --> Monitor
     SpringBoot --> MemoryStore[Memory Counter Store]
     SpringBoot --> Redis[(Redis)]
     SpringBoot --> Monitor[Traffic Monitoring + EWMA]
@@ -101,6 +104,32 @@ Request filtering is performed on the request path. Monitoring and adaptive eval
 
 A newly applied limit affects subsequent requests; it does not retroactively change a request that has already been processed.
 
+### 3.5 Gateway Request Flow
+
+```mermaid
+sequenceDiagram
+    participant C as API Client
+    participant G as ApiGatewayFilter
+    participant L as TargetRateLimiter
+    participant U as Upstream API
+    participant M as Traffic Monitoring
+
+    C->>G: /gateway/{targetId}/** + X-Client-Id + X-API-Key
+    G->>G: Validate client and resolve target
+    G->>L: tryAcquire(targetId, client, target limit)
+    alt limit exceeded
+        G->>M: Record rejected
+        G-->>C: HTTP 429 + rate-limit headers (upstream not called)
+    else allowed
+        G->>U: Forward method, path, headers and body
+        U-->>G: Status, headers and body
+        G->>M: Record request/allowed/error outcome
+        G-->>C: Upstream response + gateway headers
+    end
+```
+
+The gateway never retries a request automatically. A `429` returned by the upstream is relayed separately from a gateway `429` and is distinguished with the `X-Gateway-Error` header.
+
 ## 4. Technology Stack
 
 | Layer | Technology |
@@ -146,10 +175,12 @@ A newly applied limit affects subsequent requests; it does not retroactively cha
 - Dynamic limit application for subsequent requests.
 - Adaptive engine, advisor, properties and scheduled evaluation.
 - Per-window request counts, current/average request rates, error rate and EWMA.
-- Bounded in-memory traffic, anomaly, decision and limit history exposed through `/api/history`.
+- Bounded, durable traffic, anomaly, decision and limit history exposed through `/api/history`.
 - Runtime system status through `/api/system-status`.
 - Atomic Redis counters with Lua scripts, shared current-limit storage and a Redis leader lock.
 - Configurable minimum/maximum adaptive limits, cooldown and confirmation windows.
+- Public API gateway at `/gateway/{targetId}/**` with client authentication, client-scoped target limits, real outbound forwarding and response relay.
+- SSRF protection on every outbound hop, redirect re-validation, response-size caps, timeouts and hop-by-hop/credential header stripping.
 
 ### 6.2 Python ML Service
 
@@ -163,7 +194,7 @@ A newly applied limit affects subsequent requests; it does not retroactively cha
 
 ### 6.3 React Monitoring Dashboard
 
-The unified dashboard contains six pages:
+The unified dashboard contains eight pages:
 
 | Page | Main Information |
 |---|---|
@@ -172,6 +203,8 @@ The unified dashboard contains six pages:
 | Traffic Monitoring | Traffic metrics, request/EWMA trends and monitoring-window history |
 | Anomaly Detection | Latest ML assessment, anomaly history, model information and feature values |
 | Adaptive Decisions | Decision history, limit timeline and decision/anomaly co-occurrence |
+| Target APIs | Saved upstream targets, outbound probes, paced runs and recommendations |
+| API Gateway | Live gateway requests, client credentials, rate-limit headers and relayed responses |
 | System Status | Backend/API connectivity, storage state, scheduler status, ML availability and effective configuration |
 
 The dashboard also supports:
@@ -290,7 +323,7 @@ rate-limit:
   redis:
     key-prefix: rl
     ttl-grace: 30s
-    failure-mode: open     # open = local fallback; closed = reject while Redis is down
+    failure-mode: open     # base default; docker-compose/prod use closed
     failure-log-interval-seconds: 30
 
 adaptive:
@@ -298,16 +331,16 @@ adaptive:
   evaluation-lock-ttl-seconds: 60
 
 dashboard-history:
-  max-records: 120          # per traffic/anomaly/decision/limit series; memory only
+  max-records: 120          # per traffic/anomaly/decision/limit series; persisted in H2/Postgres
 ```
 
 Failure behaviour:
 
-- `failure-mode=open` (default): Redis outages fall back to local counters and the last known adaptive limit; distributed guarantees do not apply while degraded.
-- `failure-mode=closed`: requests are rejected while Redis is unavailable.
+- `failure-mode=open` (base local default): Redis outages fall back to local counters and the last known adaptive limit; distributed guarantees do not apply while degraded.
+- `failure-mode=closed` (docker-compose and production default): requests are rejected while Redis is unavailable.
 - If the leader lock is unavailable, adaptive evaluation is skipped for that cycle; request limiting continues normally.
 
-**Important:** Dashboard history is bounded in-memory backend history, not durable Redis-backed history. It survives browser refresh while the backend is running, but resets when the backend restarts. Do not describe dashboard history as Redis-persistent.
+**Important:** Dashboard history is bounded and persisted in the configured relational database (H2 file mode by default, Postgres when `DB_URL` points there). It survives browser refresh and backend restarts. It is not Redis-backed; Redis remains the optional shared counter/adaptive-state store.
 
 ## 11. API Endpoints
 
@@ -322,7 +355,52 @@ Check the current controller and DTO files for exact request and response fields
 | GET | `/api/metrics` | Traffic totals, rates, EWMA and window metrics |
 | GET | `/api/adaptive/status` | Adaptive mode, current limit, anomaly assessment and decision counters |
 | GET | `/api/system-status` | Backend, storage, monitoring, Redis and ML status |
-| GET | `/api/history` | Bounded in-memory traffic, anomaly, decision and limit history |
+| GET | `/api/history` | Bounded durable traffic, anomaly, decision and limit history |
+| GET | `/api/apis` | List saved API targets |
+| POST | `/api/apis` | Create an API target |
+| GET | `/api/apis/{id}` | Read one saved API target |
+| PUT | `/api/apis/{id}` | Update an API target |
+| DELETE | `/api/apis/{id}` | Delete an API target and its saved traffic runs |
+| POST | `/api/apis/{id}/test` | Send one outbound probe to a saved target |
+| POST | `/api/apis/test` | Send one outbound probe without saving a target |
+| POST | `/api/apis/{targetId}/runs` | Start a paced traffic run |
+| GET | `/api/apis/{targetId}/runs` | List saved runs for a target |
+| GET | `/api/apis/runs/{runId}` | Read one traffic run with samples |
+| GET | `/api/apis/{targetId}/recommendation` | Read an advisory limit recommendation |
+| POST | `/api/apis/{targetId}/recommendation/apply` | Explicitly apply the current recommendation |
+| GET | `/api/gateway/status` | Gateway configuration summary |
+| ANY | `/gateway/{targetId}/{path}` | Public gateway entry point; requires `X-Client-Id` and (when enabled) `X-API-Key` |
+
+### Gateway headers
+
+Gateway responses expose the following headers where applicable:
+
+| Header | Meaning |
+|---|---|
+| `X-RateLimit-Limit` | Target limit used for this request |
+| `X-RateLimit-Remaining` | Remaining requests in the current window |
+| `X-RateLimit-Reset` | Window reset time (epoch seconds) |
+| `X-RateLimit-Algorithm` | Limiter algorithm used for the target |
+| `Retry-After` | Seconds to wait after a gateway or upstream `429` |
+| `X-Gateway-Target-Id` | Resolved target identifier |
+| `X-Gateway-Upstream-Status` | Upstream status code when a response was relayed |
+| `X-Gateway-Latency-Ms` | Gateway-to-upstream latency in milliseconds |
+| `X-Gateway-Error` | `gateway-rate-limited`, `upstream-rate-limited`, `upstream-unreachable` or `blocked-target` |
+
+### Gateway configuration
+
+| Property | Environment variable | Default | Purpose |
+|---|---|---|---|
+| `gateway.enabled` | `GATEWAY_ENABLED` | `true` | Enable the public gateway filter |
+| `gateway.require-client-api-key` | `GATEWAY_REQUIRE_CLIENT_API_KEY` | `true` | Require `X-API-Key` for known clients |
+| `gateway.max-request-body-bytes` | `GATEWAY_MAX_REQUEST_BODY_BYTES` | `1048576` | Reject oversized request bodies with `413` |
+| `gateway.forward-client-headers` | `GATEWAY_FORWARD_CLIENT_HEADERS` | `true` | Forward safe caller headers upstream |
+
+Client credentials reuse `rate-limit.client-identity.api-keys.<client-id>`. Gateway traffic is recorded in the same traffic metrics used by monitoring, EWMA and adaptive evaluation. Gateway target-limit state is held per backend process: run a single gateway replica, or use sticky routing, if cluster-wide per-client target quotas are required.
+
+The target-API control plane (`/api/apis/**`, `/api/tests/**`) is protected by `app.management.api-key` in production. The React dashboard does not call these endpoints; use the key directly with an API client when administering targets. The backend refuses to start in the `prod` profile when management protection is disabled, `MANAGEMENT_API_KEY` is empty, gateway client API-key validation is disabled, or client identity validation is disabled. Do not use `SPRING_APPLICATION_JSON` to weaken these production safety flags.
+
+Public gateway telemetry endpoints (`/api/gateway/telemetry`, `/api/gateway/requests`) return real aggregate and request data with client IDs, application names and raw error details redacted. Authenticated detailed views are available at `/api/gateway/telemetry/detailed` and `/api/gateway/requests/detailed` with `X-Management-Key`. Do not expose the detailed views to anonymous users.
 
 ### Python FastAPI Service (`http://localhost:8000`)
 
@@ -348,6 +426,7 @@ adaptive-rate-limiter/
 │   │   │   ├── adaptive/store/     # Shared adaptive-limit stores
 │   │   │   ├── config/             # Configuration and properties
 │   │   │   ├── controller/         # REST controllers
+│   │   │   ├── gateway/            # Public API gateway filter and forwarder
 │   │   │   ├── history/            # Bounded dashboard history
 │   │   │   ├── monitoring/         # Metrics, EWMA and monitoring service
 │   │   │   ├── observability/      # System-status aggregation
@@ -373,44 +452,80 @@ adaptive-rate-limiter/
 | Python FastAPI ML service | Implemented and exercised | Health, model information and detection endpoints checked |
 | Isolation Forest assessment | Integrated and exercised | Backend feature vector assessment matched its corresponding backend history record |
 | Adaptive decision engine and dynamic limit updates | Implemented and exercised | Live decision history and limit changes observed |
-| React dashboard | Implemented | Six dashboard pages checked in browser automation |
-| Dashboard history | Implemented using bounded in-memory backend storage | Survives browser refresh while backend runs; resets on backend restart |
+| React dashboard | Implemented | Eight pages: Overview, Rate Limiting, Traffic Monitoring, Anomaly Detection, Adaptive Decisions, Target APIs, API Gateway and System Status |
+| Dashboard history | Implemented using bounded relational storage | Survives browser refresh and backend restarts; H2 file mode by default |
+| Saved API targets and paced traffic runs | Implemented | CRUD, outbound probes, async runs, durable run history and React UI |
+| Per-target limit recommendations | Implemented | Rule-based advisory from the latest five completed runs; explicit manual apply |
+| Public API gateway | Implemented and tested | `/gateway/{targetId}/**` forwards real HTTP; gateway UI with cURL copy and header/body viewer; 9 backend integration tests plus 7 frontend gateway tests |
 | Redis-backed counter/state components | Implemented and locally tested | `26` focused local Redis tests passed; full Java suite also passed with local Redis |
 | Local two-instance Redis demo | Completed | Shared counter and shared adaptive limit observed on local ports `8080` and `8081` |
-| Docker/Testcontainers Redis verification | Not completed | Docker daemon was unavailable; Docker-based tests were skipped |
+| Docker/Testcontainers Redis verification | Completed in the 2026-12-05 full-suite run | Disposable Redis Testcontainers started and Redis-dependent tests ran |
+| Full automated regression | Passing (current working tree) | Backend `539` tests, frontend `32` tests, ML `83` tests, standalone traffic-client `9` tests; all with 0 failures |
 | Full production-style distributed deployment | Not demonstrated | Local Redis demo is not a full production deployment |
 | Comparative evaluation | Harness exists and tests pass | Published synthetic artifacts predate safety corrections and have not been regenerated |
+
+### 13.1 Verification provenance and configuration separation
+
+Do not combine results from different configurations into one claim:
+
+| Context | Configuration | Status |
+|---|---|---|
+| Frozen research-paper experiment | `evaluation/profile-freeze.json` (30s observation interval, canonical 20 RPS normal profile, frozen Isolation Forest `IsolationForest:c=0.05;n=200;rs=42;ts=2000;w=30`, decision threshold `0.5748346504015881`) | Historical paper metrics are preserved unchanged in the excluded research-paper files; not re-run for this repository publication |
+| Historical 2-second local verification (Sections 14.2–14.5 and `VERIFICATION.md`) | `monitoring.observation-interval=2s`, `adaptive.cooldown-seconds=0`, local Redis on port `6380`, initial limit `5` | Dated local observations (`120` decisions, `5→4→3→2→1`); **not** the frozen research configuration and **not** the current 30-second local gateway default |
+| Current local demonstration (30-second gateway configuration) | Base `application.yml` (`monitoring.observation-interval=30s`, `adaptive.cooldown-seconds=10`, `gateway.adaptive.observation-interval=30s`) with the standalone external traffic client and controlled five-stage local E2E | Demonstrates request enforcement, adaptation and recovery locally; no public deployment |
+
+**Dashboard polling does not generate traffic.** The React dashboard reads monitoring, status and history endpoints (`/api/metrics`, `/api/adaptive/status`, `/api/system-status`, `/api/history`, etc.) that are excluded from request filtering and monitoring. Only actual HTTP requests sent to `/api/demo` or through `/gateway/{targetId}/**` (for example by `traffic-clients/external-traffic-client.mjs` or `scripts/live-traffic.ps1`) produce monitored traffic and adaptive decisions.
+
+**Known low-absolute-rate Isolation Forest limitation.** The frozen model was trained on synthetic normal traffic centered near `20 RPS`. At very low absolute rates, the Java feature mapper's EWMA baseline (`burst_ratio`) decays far below the training baseline, so 2–4 legitimate requests in a 30-second window can produce a `burst_ratio` above the training p95 (~`2.19`) and a score above the frozen threshold `0.5748346504015881`, causing a conservative limit reduction without a real spike (`ml-service/README.md`, Section 10; `ml-service/tests/test_low_rate_behavior.py`). The model and threshold are intentionally unchanged; this is a documented known limitation, not a detection capability.
 
 ## 14. Testing and Verification
 
 ### 14.1 Test Commands
 
 ```powershell
-# Java tests (Redis integration tests skip when Redis is unavailable)
+# Java tests (Redis integration tests use Testcontainers when Docker is available)
 .\mvnw.cmd clean test
 
-# Java tests against a local Redis on port 6380
+# Optional: Java tests against an isolated local Redis instance
 $env:REDIS_HOST='localhost'
-$env:REDIS_PORT='6380'
+$env:REDIS_PORT='6379'   # choose an unused isolated port; do not flush existing data
 .\mvnw.cmd test
 
 # Python ML tests
 cd ml-service
 python -m pytest -q
+cd ..
 
 # Frontend tests, typecheck and production build
 cd frontend
-npm test
+npm ci
+npm test -- --run
 npm run typecheck
 npm run build
+cd ..
 
 # Evaluation framework tests
-.\ml-service\.venv\Scripts\python.exe -m pytest evaluation\tests -q
+python -m pytest evaluation/tests -q
+
+# Standalone external traffic client tests (Node >= 18; no install required)
+cd traffic-clients
+npm test
 ```
 
-### 14.2 Latest Results — Release Validation, 2026-11-18
+### 14.2 Current Working-Tree Verification — 2026-12-03
 
-These are the latest runs. They supersede the earlier counts listed below.
+This rerun covers the target registry, paced traffic runs, durable dashboard history and per-target recommendations. Python ML and evaluation suites were not rerun in this pass.
+
+| Scope | Result |
+|---|---|
+| Java full suite | `56 suites`, `319 tests`, `0 failures`, `0 errors`, `0 skipped` |
+| Frontend Vitest suite | `10 files`, `56 tests passed` |
+| Frontend TypeScript typecheck | Passed |
+| Frontend production build | Passed (`Vite v6.4.6`, `2104 modules`, `38.11s`) |
+
+### 14.3 Previous Release Validation — 2026-11-18
+
+These were the latest full release-validation runs before the 2026-12-03 rerun.
 
 | Scope | Result |
 |---|---|
@@ -425,7 +540,7 @@ These are the latest runs. They supersede the earlier counts listed below.
 
 The Java “without Redis” run discovered the same `187` tests as the Redis-enabled run; `10` Redis-dependent tests skipped because no Redis/Docker test environment was supplied. The Redis-enabled run executed all `187` tests.
 
-### 14.3 Earlier Results — Retained for Traceability
+### 14.4 Earlier Results — Retained for Traceability
 
 | Scope | Result |
 |---|---|
@@ -437,7 +552,7 @@ The Java “without Redis” run discovered the same `187` tests as the Redis-en
 
 Do not add earlier counts to the latest counts; they are separate runs from different project phases.
 
-### 14.4 Live Functional Verification
+### 14.5 Live Functional Verification
 
 The following were verified against running services:
 
@@ -479,22 +594,25 @@ The temporary `8081` backend was stopped after the proof. This was a local two-i
 
 1. The Isolation Forest model uses synthetic training data; real-world accuracy is not established.
 2. Adaptive limit changes are global, not independently maintained per client.
-3. Dashboard history is bounded in-memory and resets on backend restart; it is not Redis-persistent.
-4. Docker/Testcontainers Redis integration was not verified because the Docker daemon was unavailable.
+3. Dashboard history is bounded and persisted in the relational database; it is not Redis-backed.
+4. The frozen Isolation Forest model can flag legitimate very low-absolute-rate traffic (2–4 requests per 30-second window) as anomalous because of `burst_ratio` train/serve skew; see Section 13.1.
 5. A full production-style multi-instance distributed deployment was not demonstrated; only a local two-instance shared-state demo was performed.
 6. Redis mode has no dedicated health endpoint; use `/api/system-status`.
 7. Adaptive evaluation uses the leader instance’s local monitoring snapshot, not cluster-wide metric aggregation.
 8. Time-range filtering controls and filtered CSV generation were checked, but actual row exclusion could not be demonstrated because the retained history span was shorter than the minimum five-minute filter.
 9. When the backend is stopped, the Vite development proxy can return HTTP `500`, producing a less precise error message than a network-unreachable response.
-10. `X-Client-Id` is not authenticated, and in-memory client state is not evicted.
+10. `X-Client-Id` is not authenticated; unsafe IDs are hashed for storage and in-memory client state is bounded with LRU eviction.
 11. Evaluation and ML data are synthetic/open-loop only, not production traffic or real incidents.
 12. Earlier published synthetic results predate recent safety corrections and have not been regenerated.
 13. Adaptive thresholds and step sizes require further experimental tuning.
 14. Decision/anomaly co-occurrence does not establish causation.
+15. Gateway per-target EWMA adaptive limiting is implemented (gateway.adaptive.*, Redis-shared state supported) but is disabled by default and must be enabled/tuned for the target traffic pattern.
+16. Gateway redirect handling is bounded and re-validated per hop; open redirects to disallowed addresses are blocked rather than followed.
+17. Gateway header-injection blocking, private-network blocking under `app.outbound.allow-unsafe-targets=false`, and two-backend Redis gateway enforcement are covered by unit tests but not all by end-to-end JUnit tests.
 
 ### Future Work
 
-- Complete Docker/Testcontainers Redis verification.
+- Expand Docker/Testcontainers Redis coverage to multi-instance gateway enforcement and outage scenarios.
 - Demonstrate a full production-style multi-instance deployment.
 - Consider per-client adaptive limit management.
 - Improve backend-unavailable error presentation.
@@ -502,6 +620,8 @@ The temporary `8081` backend was stopped after the proof. This was a local two-i
 - Re-run and publish comparative static-versus-adaptive evaluation results after final integration changes.
 - Tune thresholds using repeatable experiments.
 - Evaluate real-world or better-labelled traffic data.
+- Apply adaptive limit decisions to individual gateway targets rather than only the global inbound limiter.
+- Add end-to-end tests for two-backend Redis gateway enforcement, ML-unavailable gateway fallback and blocked private-network targets.
 
 ## 17. Research Evaluation Plan
 
@@ -535,7 +655,7 @@ Do not claim adaptive mode is superior unless the results support that conclusio
 
 - JDK 17.
 - Maven Wrapper (`mvnw` / `mvnw.cmd`) included.
-- Python version compatible with `ml-service/requirements.txt`.
+- Python 3.14 (matches `ml-service/Dockerfile`; at least 3.12 is required by the pinned `numpy==2.5.4` and `scipy==1.18.1`).
 - Node.js and npm for the React frontend.
 - Git.
 - Redis only when running the Redis-backed configuration.
@@ -563,11 +683,13 @@ Linux/macOS:
 
 Default backend URL: `http://localhost:8080`.
 
-To enable adaptive mode with the verification settings used in the live demo:
+To enable adaptive mode locally with the current 30-second configuration:
 
 ```powershell
-.\mvnw.cmd spring-boot:run --args="--adaptive.enabled=true --monitoring.observation-interval=2s --adaptive.cooldown-seconds=0 --rate-limit.store=redis --spring.data.redis.host=localhost --spring.data.redis.port=6380"
+.\mvnw.cmd spring-boot:run --args="--adaptive.enabled=true --monitoring.observation-interval=30s --adaptive.cooldown-seconds=10"
 ```
+
+For Redis-backed shared state, start an isolated Redis instance and set `REDIS_HOST`/`REDIS_PORT` (and `REDIS_PASSWORD` if authentication is enabled), or use the Compose stack in Section 18.6. The historical 2-second / zero-cooldown / port `6380` settings apply only to dated verification records (Section 13.1); do not copy them into a fresh setup.
 
 ### 18.2 Start the Python ML Service
 
@@ -613,11 +735,149 @@ The Vite development server commonly uses `http://localhost:5173`. Use the port 
 
 ### 18.4 Redis
 
-For Redis-backed operation, start a Redis server and use the Redis connection settings configured by the application.
-
-The verification used local Redis on `127.0.0.1:6380`; this is not necessarily the default port for every environment.
+For Redis-backed operation, start a Redis server and set `REDIS_HOST`, `REDIS_PORT` (base default `localhost:6379`; Compose uses the private `redis:6379` service) and `REDIS_PASSWORD` when authentication is enabled.
 
 Starting Redis does not automatically switch the application from memory mode to Redis mode. Set `rate-limit.store=redis` explicitly.
+
+### 18.5 Gateway quick start (local demo)
+
+The gateway forwards to registered HTTP targets. For a dependency-free local walkthrough, run the bundled stub upstream and seed the local demo targets (local development profile only):
+
+Terminal 1:
+
+```bash
+node scripts/demo-upstream.js
+```
+
+Terminal 2 (Windows):
+
+```powershell
+$env:MANAGEMENT_ENABLED = "true"
+$env:MANAGEMENT_API_KEY = "<generated-management-key>"
+$env:GATEWAY_REPLAY_API_KEY = "<generated-client-key>"
+.\mvnw.cmd spring-boot:run --args="--demo.seed-targets=true --app.outbound.allow-local-stub=true"
+```
+
+`demo.seed-targets=true` registers three local demo targets pointing at `http://127.0.0.1:9090/ping`, and `app.outbound.allow-local-stub=true` is a narrow, local-only `SsrfGuard` exception for that exact stub URL. Never enable either flag in production: `application-prod.yml` hard-codes `allow-local-stub: false` and an empty `header-only-clients` list.
+
+List targets with `GET http://localhost:8080/api/apis` and header `X-Management-Key: <generated-management-key>`, note a target id, then send a key-based gateway request:
+
+```powershell
+$targetId = <registered-target-id>
+curl.exe -i "http://localhost:8080/gateway/$targetId" `
+  -H "X-Client-Id: traffic-replay" `
+  -H "X-API-Key: $env:GATEWAY_REPLAY_API_KEY"
+```
+
+The response is the upstream body plus `X-RateLimit-*`, `X-Gateway-Upstream-Status` and `X-Gateway-Latency-Ms` headers. Repeated calls beyond the configured limit return `429` with `X-Gateway-Error: gateway-rate-limited` and never reach the upstream. The same flow is available interactively on the dashboard **API Gateway** page, including copy-as-cURL and a Body/Headers response viewer. To generate sustained controlled traffic, use `traffic-clients/external-traffic-client.mjs` as documented in [`traffic-clients/README.md`](traffic-clients/README.md).
+
+`scripts/live-traffic.ps1` is a local development harness that registers a target through the management API and sends sustained mixed-rate traffic to `/gateway/{targetId}`. Its default upstream is the offline loopback stub `http://127.0.0.1:9090/ping` started above. To use a public read-only upstream instead, pass `-TargetUrl "https://jsonplaceholder.typicode.com/posts/1" -TargetName "JSONPlaceholder (live)" -ResetTarget`; all other parameters (`-FrontendPort`, `-ClientId`, `-ApiKey`, `-ManagementKey`, `-IntervalMs`, `-DurationSeconds`, etc.) are unchanged. Production deliberately blocks loopback targets (`app.outbound.allow-local-stub: false`), so use `external-traffic-client.mjs` against the public HTTPS gateway for live deployment traffic.
+
+In production, supply client keys through a secret manager, keep `CLIENT_TRUSTED_IDS` empty and never trust header-only clients or register arbitrary public targets. Never commit real keys.
+
+### 18.6 Production Docker Compose (Local / Single Ubuntu VM)
+
+The production-style stack is defined in docker-compose.yml (frontend, backend,
+Redis and ML). Only the frontend publishes a host port; Redis, the backend and ML
+remain on the private `arl-private` network. docker-compose.prod.yml adds a
+public-HTTPS Caddy overlay for a single Ubuntu VM.
+
+#### Required environment variables (generate; do not commit)
+
+Copy .env.example to .env (.env is gitignored). Generate real values:
+
+```bash
+# APP_SECRETS_KEY: REQUIRED in prod. Base64 that decodes to 16, 24, or 32 bytes.
+# The backend fails startup if missing/invalid/wrong length.
+openssl rand -base64 32   # -> APP_SECRETS_KEY (32 bytes)
+
+# MANAGEMENT_API_KEY: REQUIRED in prod to protect /api/apis/** and /api/tests/**.
+openssl rand -base64 32   # -> MANAGEMENT_API_KEY
+
+# REDIS_PASSWORD: REQUIRED by compose (Redis --requirepass + backend auth + healthcheck).
+openssl rand -base64 24   # -> REDIS_PASSWORD
+
+# Smoke-test credentials (used by scripts/smoke-test.ps1; generate random values).
+openssl rand -base64 24   # -> SMOKE_API_KEY
+openssl rand -base64 24   # -> SHARED_SMOKE_API_KEY
+```
+
+Also set FRONTEND_PORT (default 8080) and APP_DOMAIN (public DNS name, HTTPS mode only).
+Keep VITE_API_BASE_URL empty for same-origin /api,/ml/health,/readyz proxying. Keep SPRING_APPLICATION_JSON empty in production; startup fails closed if it disables management, gateway client-key, or client-identity protection.
+
+#### Local / smoke-test (unchanged)
+
+```powershell
+Copy-Item .env.example .env   # fill generated values
+docker compose up -d --build
+.\scripts\smoke-test.ps1      # verifies http://127.0.0.1:${FRONTEND_PORT}
+docker compose down
+```
+
+#### Single Ubuntu VM (public HTTPS) deployment
+
+Prerequisites: Ubuntu VM, DNS A/AAAA record for APP_DOMAIN pointing to the VM, firewall
+ports 80/tcp and 443/tcp open (and SSH as needed). Do not publish Redis/ML/backend ports.
+
+```bash
+# install Docker Engine + Compose plugin (official Docker repo), then:
+git clone https://github.com/pragya638/adaptive-rate-limiter.git && cd adaptive-rate-limiter
+cp .env.example .env
+# edit .env: set APP_SECRETS_KEY, MANAGEMENT_API_KEY, REDIS_PASSWORD,
+#            SMOKE_API_KEY, SHARED_SMOKE_API_KEY and APP_DOMAIN;
+#            keep VITE_API_BASE_URL empty.
+chmod +x scripts/deploy-ubuntu.sh scripts/backup-volumes.sh
+./scripts/deploy-ubuntu.sh --smoke
+./scripts/deploy-ubuntu.sh --public
+```
+
+What this does: validates required env vars without printing secrets; builds/starts
+docker-compose.yml + docker-compose.prod.yml (Caddy profile public); binds frontend to
+loopback (127.0.0.1:${FRONTEND_PORT}) while Caddy serves public 80/443 with automatic TLS;
+only `/ml/health` is proxied publicly, keeping ML detection and model metadata private;
+waits for health and runs local health checks. In local mode `--smoke` also runs
+smoke-test.ps1 (needs pwsh); in public mode full PowerShell smoke is skipped because it is a local-only harness.
+
+Manual equivalent:
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile public up -d --build
+curl -fsS http://127.0.0.1:${FRONTEND_PORT}/livez
+curl -fsS https://<your-domain.example.com>/readyz
+```
+
+#### Persistence, restart, backup/restore
+
+- Volumes: `backend-data` (H2 file /app/data/ratelimiter, targets/history/runs) and
+  `redis-data` (AOF+RDB, counters/adaptive state). Both survive restarts and container recreation.
+
+- Restart: docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile public up -d
+- Backup: ./scripts/backup-volumes.sh /path/outside/the/repo/backups (stops not required; for strict H2 consistency stop backend first). Keep backup archives outside the working tree: `backups/` is not gitignored and archives may contain application data or target credentials.
+- Restore (example, backend stopped): docker run --rm -v adaptive-rate-limiter_backend-data:/data -v ${PWD}/backups:/b alpine sh -c "cd /data && tar -xzf /b/backend-data-<ts>.tar.gz".
+- Limitation: H2 is single-instance only; dashboard history/targets/runs are instance-local and
+  Redis does not make H2 consistent across replicas. Use PostgreSQL (DB_URL/DB_DRIVER) only if
+  multi-replica or external durable DB is required.
+
+#### Common deployment errors
+
+- Backend exits "APP_SECRETS_KEY..." -> set valid base64 16/24/32-byte key.
+- Compose error about REDIS_PASSWORD/APP_DOMAIN -> missing required env var.
+- /readyz 503 -> Redis/ML not healthy or wrong config; check docker compose ... ps and logs.
+- Caddy cert not issued -> DNS not pointing to VM or ports 80/443 blocked.
+- Smoke test fails on Ubuntu -> install PowerShell (pwsh) or run scripts/smoke-test.ps1 from Windows against the deployed URL.
+
+Security requirements enforced by configuration:
+
+- APP_SECRETS_KEY is mandatory under the prod profile. The backend fails to
+  start if it is missing, not valid Base64, or does not decode to 16/24/32 bytes
+  (SecretCipher). The insecure development-key fallback applies only outside
+  prod.
+- REDIS_PASSWORD is mandatory for the compose stack. Redis starts with
+  --requirepass, the backend authenticates with the same value, and the Redis
+  health check uses REDISCLI_AUTH.
+- VITE_API_BASE_URL stays empty. The browser uses same-origin /api, /ml and
+  /readyz, which the Nginx container proxies to the private services; no CORS
+  configuration is needed.
+- Public mode exposes only Caddy 80/443; frontend binds loopback; Redis/ML/backend have no host ports.
 
 ## 19. Project Contribution
 

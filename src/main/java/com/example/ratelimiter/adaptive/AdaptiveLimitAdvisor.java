@@ -3,10 +3,15 @@ package com.example.ratelimiter.adaptive;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import com.example.ratelimiter.adaptive.store.AdaptiveStatusSnapshot;
+import com.example.ratelimiter.adaptive.store.AdaptiveStatusStore;
 import com.example.ratelimiter.ratelimit.DynamicRateLimiter;
 
 /**
@@ -26,6 +31,7 @@ public class AdaptiveLimitAdvisor {
     private final DynamicRateLimiter rateLimiter;
     private final AdaptiveIntegrationProperties properties;
     private final Clock clock;
+    private final AdaptiveStatusStore statusStore;
 
     private volatile Instant lastEvaluationAt;
     private volatile Instant lastAdaptationAt;
@@ -35,10 +41,25 @@ public class AdaptiveLimitAdvisor {
 
     public AdaptiveLimitAdvisor(AdaptiveDecisionEngine decisionEngine, DynamicRateLimiter rateLimiter,
             AdaptiveIntegrationProperties properties, Clock clock) {
+        this(decisionEngine, rateLimiter, properties, clock, (AdaptiveStatusStore) null);
+    }
+
+    @Autowired
+    public AdaptiveLimitAdvisor(AdaptiveDecisionEngine decisionEngine, DynamicRateLimiter rateLimiter,
+            AdaptiveIntegrationProperties properties, Clock clock,
+            ObjectProvider<AdaptiveStatusStore> statusStoreProvider) {
+        this(decisionEngine, rateLimiter, properties, clock,
+                statusStoreProvider == null ? null : statusStoreProvider.getIfAvailable());
+    }
+
+    public AdaptiveLimitAdvisor(AdaptiveDecisionEngine decisionEngine, DynamicRateLimiter rateLimiter,
+            AdaptiveIntegrationProperties properties, Clock clock,
+            AdaptiveStatusStore statusStore) {
         this.decisionEngine = decisionEngine;
         this.rateLimiter = rateLimiter;
         this.properties = properties;
         this.clock = clock;
+        this.statusStore = statusStore;
     }
 
     /**
@@ -47,6 +68,11 @@ public class AdaptiveLimitAdvisor {
      * cannot interleave limit updates.
      */
     public synchronized AdaptiveDecision evaluateAndApply(TrafficAssessment traffic, AnomalyAssessment anomaly) {
+        return evaluateAndApply(traffic, anomaly, 0L, Long.MIN_VALUE);
+    }
+
+    public synchronized AdaptiveDecision evaluateAndApply(TrafficAssessment traffic, AnomalyAssessment anomaly,
+            long fence, long windowSequence) {
         Instant now = clock.instant();
         lastAnomalyAssessment = anomaly;
         lastTrafficAssessment = traffic;
@@ -63,9 +89,9 @@ public class AdaptiveLimitAdvisor {
         // every skipped call refreshed this timestamp, frequent callers could
         // extend the cooldown forever and starve adaptation.
         lastEvaluationAt = now;
-        AdaptiveDecision decision = decisionEngine.evaluate(traffic, anomaly);
         int previousLimit = rateLimiter.getCurrentLimit();
-        int appliedLimit = rateLimiter.updateLimit(decision.getProposedLimit());
+        AdaptiveDecision decision = decisionEngine.evaluate(traffic, anomaly, fence, windowSequence);
+        int appliedLimit = rateLimiter.getCurrentLimit();
         if (appliedLimit != previousLimit) {
             lastAdaptationAt = now;
         }
@@ -75,6 +101,14 @@ public class AdaptiveLimitAdvisor {
 
     public int getCurrentLimit() {
         return rateLimiter.getCurrentLimit();
+    }
+
+    public long getLastProcessedWindowSequence() {
+        return decisionEngine.getLastProcessedWindowSequence();
+    }
+
+    public boolean isProcessedSequence(long windowSequence) {
+        return decisionEngine.isProcessedSequence(windowSequence);
     }
 
     public Instant getLastEvaluationAt() {
@@ -95,6 +129,17 @@ public class AdaptiveLimitAdvisor {
 
     public TrafficAssessment getLastTrafficAssessment() {
         return lastTrafficAssessment;
+    }
+
+    public Optional<AdaptiveStatusSnapshot> getSharedStatusSnapshot() {
+        if (statusStore == null) {
+            return Optional.empty();
+        }
+        try {
+            return statusStore.get();
+        } catch (RuntimeException ex) {
+            return Optional.empty();
+        }
     }
 
     private boolean isCooldownActive(Instant now) {

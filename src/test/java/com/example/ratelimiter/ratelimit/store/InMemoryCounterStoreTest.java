@@ -64,4 +64,17 @@ class InMemoryCounterStoreTest {
 
         assertThat(store.increment("client", 1_000, 500).count()).isEqualTo(1);
     }
+
+    @Test
+    void boundsTrackedClientsByEvictingLeastRecentlyUsedKey() {
+        InMemoryCounterStore store = new InMemoryCounterStore(2);
+
+        store.increment("a", 1_000, 500);
+        store.increment("b", 1_000, 500);
+        store.increment("c", 1_000, 500);
+
+        assertThat(store.increment("a", 1_000, 500).count()).isEqualTo(1);
+        assertThat(store.increment("c", 1_000, 500).count()).isEqualTo(2);
+        assertThat(store.increment("b", 1_000, 500).count()).isEqualTo(1);
+    }
 }

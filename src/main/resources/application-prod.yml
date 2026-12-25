@@ -1,0 +1,152 @@
+﻿# Production profile for the AI-Driven Adaptive API Rate Limiter.
+#
+# Activate with: --spring.profiles.active=prod
+# Every deployment-specific value comes from the environment. No secrets or
+# production hostnames are stored here. See ../.env.example for the full list.
+spring:
+  application:
+    name: adaptive-rate-limiter
+  task:
+    scheduling:
+      pool:
+        size: ${SCHEDULING_POOL_SIZE:2}
+      thread-name-prefix: adaptive-sched-
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DATABASE:0}
+      password: ${REDIS_PASSWORD:}
+      username: ${REDIS_USERNAME:}
+      ssl:
+        enabled: ${REDIS_TLS:false}
+      timeout: ${REDIS_TIMEOUT:2s}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
+  datasource:
+    # Embedded H2 file store by default (mount /app/data as a volume).
+    # Set DB_URL/USE_POSTGRES to switch to an external Postgres.
+    url: ${DB_URL:jdbc:h2:file:/app/data/ratelimiter;DB_CLOSE_ON_EXIT=FALSE}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+    driver-class-name: ${DB_DRIVER:org.h2.Driver}
+  jpa:
+    hibernate:
+      ddl-auto: ${JPA_DDL_AUTO:update}
+    open-in-view: false
+
+# Public inbound API gateway. In production the gateway must be reachable only
+# through the TLS reverse proxy and must never be exposed directly.
+gateway:
+  enabled: ${GATEWAY_ENABLED:true}
+  require-client-api-key: ${GATEWAY_REQUIRE_CLIENT_API_KEY:true}
+  max-request-body-bytes: ${GATEWAY_MAX_REQUEST_BODY_BYTES:1048576}
+  forward-client-headers: ${GATEWAY_FORWARD_CLIENT_HEADERS:true}
+
+app:
+  secrets:
+    key: ${APP_SECRETS_KEY:}
+  management:
+    # The target-API control plane is not part of the public traffic limiter.
+    # Production must protect it with a key supplied by the secret manager.
+    enabled: true
+    api-key: ${MANAGEMENT_API_KEY:}
+    api-key-header: ${MANAGEMENT_API_KEY_HEADER:X-Management-Key}
+  outbound:
+    allow-unsafe-targets: "false"
+    allow-local-stub: "false"
+    connect-timeout: ${OUTBOUND_CONNECT_TIMEOUT:5s}
+    request-timeout: ${OUTBOUND_REQUEST_TIMEOUT:15s}
+    max-response-bytes: ${OUTBOUND_MAX_RESPONSE_BYTES:1048576}
+    max-redirects: ${OUTBOUND_MAX_REDIRECTS:5}
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+rate-limit:
+  enabled: true
+  store: ${RATE_LIMIT_STORE:redis}
+  max-requests: ${RATE_LIMIT_MAX_REQUESTS:5}
+  window: ${RATE_LIMIT_WINDOW:30s}
+  include-paths:
+    - /api/**
+  exclude-paths:
+    - /api/health
+    - /api/metrics
+    - /api/adaptive/status
+    - /api/system-status
+    - /api/history
+    - /api/apis
+    - /api/apis/**
+    - /api/tests
+    - /api/tests/**
+    - /api/gateway
+    - /api/gateway/**
+    - /livez
+    - /readyz
+  client-id-header: X-Client-Id
+  max-tracked-clients: ${RATE_LIMIT_MAX_TRACKED_CLIENTS:100000}
+  client-identity:
+    # Production never trusts the demo/test header-only identities that exist
+    # in the local development profile. Prefer API keys over header-only ids.
+    enabled: ${CLIENT_IDENTITY_ENABLED:true}
+    api-key-header: X-API-Key
+    header-only-clients: ${CLIENT_TRUSTED_IDS:}
+    # Known deployment clients are mapped explicitly because Spring relaxed
+    # binding does not derive kebab-case property paths from
+    # RATE_LIMIT_CLIENT_IDENTITY_API_KEYS_* environment variables. Extra
+    # clients may use Spring's canonical env form:
+    # RATELIMIT_CLIENTIDENTITY_APIKEYS_<CLIENT>=<generated-secret>
+    api-keys:
+      dashboard: ${RATE_LIMIT_CLIENT_IDENTITY_API_KEYS_DASHBOARD:}
+      smoke: ${RATE_LIMIT_CLIENT_IDENTITY_API_KEYS_SMOKE:}
+      sharedsmoke: ${RATE_LIMIT_CLIENT_IDENTITY_API_KEYS_SHAREDSMOKE:}
+  redis:
+    key-prefix: ${REDIS_KEY_PREFIX:rl}
+    ttl-grace: ${REDIS_TTL_GRACE:30s}
+    failure-mode: ${REDIS_FAILURE_MODE:closed}
+    failure-log-interval-seconds: ${REDIS_FAILURE_LOG_INTERVAL_SECONDS:30}
+
+monitoring:
+  ewma-alpha: ${MONITORING_EWMA_ALPHA:0.3}
+  observation-interval: ${MONITORING_OBSERVATION_INTERVAL:30s}
+
+dashboard-history:
+  max-records: ${DASHBOARD_HISTORY_MAX_RECORDS:120}
+
+ml-service:
+  # Internal service name on the private deployment network; never a public URL.
+  base-url: ${ML_SERVICE_BASE_URL:http://ml:8000}
+  connect-timeout-ms: ${ML_CONNECT_TIMEOUT_MS:1000}
+  read-timeout-ms: ${ML_READ_TIMEOUT_MS:1000}
+  enabled: ${ML_SERVICE_ENABLED:true}
+
+adaptive:
+  enabled: ${ADAPTIVE_ENABLED:true}
+  cooldown-seconds: ${ADAPTIVE_COOLDOWN_SECONDS:10}
+  evaluation-lock-ttl-seconds: ${ADAPTIVE_EVALUATION_LOCK_TTL_SECONDS:60}
+
+adaptive-rate-limiter:
+  min-limit: ${ADAPTIVE_MIN_LIMIT:1}
+  max-limit: ${ADAPTIVE_MAX_LIMIT:1000}
+  initial-limit: ${ADAPTIVE_INITIAL_LIMIT:5}
+  increase-step: ${ADAPTIVE_INCREASE_STEP:10}
+  decrease-step: ${ADAPTIVE_DECREASE_STEP:10}
+  decrease-fraction: ${ADAPTIVE_DECREASE_FRACTION:0.2}
+  recovery-step: ${ADAPTIVE_RECOVERY_STEP:1}
+  recovery-windows: ${ADAPTIVE_RECOVERY_WINDOWS:3}
+  anomaly-confirmation-windows: ${ADAPTIVE_ANOMALY_CONFIRMATION_WINDOWS:2}
+  growth-confirmation-windows: ${ADAPTIVE_GROWTH_CONFIRMATION_WINDOWS:2}
+
+# When true, the backend refuses to start unless every dependency required by
+# the selected store/adaptive mode passes /readyz. This prevents adaptive mode
+# from being silently enabled without Redis and ML connectivity.
+deployment:
+  verify-dependencies-on-startup: ${VERIFY_DEPENDENCIES_ON_STARTUP:true}
+
+logging:
+  level:
+    root: ${LOG_LEVEL:INFO}
+    com.example.ratelimiter: ${APP_LOG_LEVEL:INFO}
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSZ} %-5level [%thread] %logger{36} - %msg%n"

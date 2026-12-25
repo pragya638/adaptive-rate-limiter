@@ -20,13 +20,18 @@ function demoResponse(overrides: Partial<DemoResponse> = {}): DemoResponse {
   };
 }
 
-function fillForm(clientId: string, requestCount: string) {
+function fillForm(clientId: string, requestCount: string, apiKey?: string) {
   fireEvent.change(screen.getByLabelText("Client ID"), {
     target: { value: clientId },
   });
   fireEvent.change(screen.getByLabelText("Request count"), {
     target: { value: requestCount },
   });
+  if (apiKey !== undefined) {
+    fireEvent.change(screen.getByLabelText("API key"), {
+      target: { value: apiKey },
+    });
+  }
 }
 
 describe("RequestTester", () => {
@@ -36,7 +41,7 @@ describe("RequestTester", () => {
       <RequestTester currentLimit={5} sendRequest={sendRequest} />,
     );
 
-    fillForm("invalid client id", "0");
+    fillForm("invalid client id", "0", "secret-key");
     fireEvent.click(screen.getByRole("button", { name: "Run test" }));
 
     expect(screen.getByText("Check the test inputs")).toBeInTheDocument();
@@ -44,6 +49,39 @@ describe("RequestTester", () => {
       screen.getByText(/Client ID must be 1-64 characters/i),
     ).toBeInTheDocument();
     expect(sendRequest).not.toHaveBeenCalled();
+  });
+
+  it("requires an API key before sending requests", () => {
+    const sendRequest = vi.fn();
+    render(<RequestTester currentLimit={5} sendRequest={sendRequest} />);
+
+    fillForm("smoke", "1");
+    fireEvent.click(screen.getByRole("button", { name: "Run test" }));
+
+    expect(screen.getByText("Check the test inputs")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Enter the API key registered for this client ID/i),
+    ).toBeInTheDocument();
+    expect(sendRequest).not.toHaveBeenCalled();
+  });
+
+  it("clears the entered API key after starting a run and never displays it", async () => {
+    const sendRequest = vi.fn().mockResolvedValue(demoResponse());
+
+    render(<RequestTester currentLimit={5} sendRequest={sendRequest} />);
+
+    fillForm("keyed-client", "1", "secret-key");
+    fireEvent.click(screen.getByRole("button", { name: "Run test" }));
+
+    await waitFor(() => {
+      expect(sendRequest).toHaveBeenCalledWith(
+        "keyed-client",
+        "secret-key",
+        expect.any(AbortSignal),
+      );
+    });
+    expect(screen.getByLabelText("API key")).toHaveValue("");
+    expect(screen.queryByText("secret-key")).not.toBeInTheDocument();
   });
 
   it("separates actual 200 and 429 responses and shows headers and bodies", async () => {
@@ -75,7 +113,7 @@ describe("RequestTester", () => {
 
     render(<RequestTester currentLimit={5} sendRequest={sendRequest} />);
 
-    fillForm("phase1-test", "3");
+    fillForm("phase1-test", "3", "secret-key");
     fireEvent.click(screen.getByRole("button", { name: "Run test" }));
 
     await waitFor(() => {
@@ -93,7 +131,7 @@ describe("RequestTester", () => {
 
     const rejectedRow = screen.getByTestId("request-result-3");
     expect(
-      within(rejectedRow).getByText("HTTP 429 Rejected"),
+      within(rejectedRow).getByText("429 — Rate limit exceeded"),
     ).toBeInTheDocument();
     expect(within(rejectedRow).getByText("9 ms")).toBeInTheDocument();
     expect(within(rejectedRow).getByText("0")).toBeInTheDocument();
@@ -116,7 +154,7 @@ describe("RequestTester", () => {
 
     render(<RequestTester currentLimit={2} sendRequest={sendRequest} />);
 
-    fillForm("phase1-loading", "1");
+    fillForm("phase1-loading", "1", "secret-key");
     fireEvent.click(screen.getByRole("button", { name: "Run test" }));
 
     expect(
@@ -128,7 +166,66 @@ describe("RequestTester", () => {
     await waitFor(() => {
       expect(screen.queryByText(/Sending request/i)).not.toBeInTheDocument();
     });
-    expect(screen.getByText("HTTP 200 Allowed")).toBeInTheDocument();
+    expect(screen.getByText("200 — Request accepted")).toBeInTheDocument();
+  });
+
+  it("shows exact 401, 403 and 5xx result states with configuration guidance", async () => {
+    const sendRequest = vi
+      .fn()
+      .mockResolvedValueOnce(
+        demoResponse({
+          status: 401,
+          statusText: "Unauthorized",
+          ok: false,
+          body: '{"message":"Client id is not trusted. Provide a valid API key."}',
+        }),
+      )
+      .mockResolvedValueOnce(
+        demoResponse({
+          status: 403,
+          statusText: "Forbidden",
+          ok: false,
+          body: '{"message":"Forbidden"}',
+        }),
+      )
+      .mockResolvedValueOnce(
+        demoResponse({
+          status: 503,
+          statusText: "Service Unavailable",
+          ok: false,
+          body: '{"message":"Unavailable"}',
+        }),
+      );
+
+    render(<RequestTester currentLimit={5} sendRequest={sendRequest} />);
+
+    fillForm("smoke", "3", "secret-key");
+    fireEvent.click(screen.getByRole("button", { name: "Run test" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("request-result-3")).toBeInTheDocument();
+    });
+    expect(
+      within(screen.getByTestId("request-result-1")).getByText(
+        "401 — Authentication failed",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("request-result-2")).getByText(
+        "403 — Client or target not permitted",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("request-result-3")).getByText(
+        "5xx — Gateway or upstream error",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/SMOKE_API_KEY/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/not authorized for this gateway target/i),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("request-tester-other")).toHaveTextContent("3");
+    expect(screen.queryByText("secret-key")).not.toBeInTheDocument();
   });
 
   it("reports a network failure without fabricating an HTTP response", async () => {
@@ -138,7 +235,7 @@ describe("RequestTester", () => {
 
     render(<RequestTester currentLimit={2} sendRequest={sendRequest} />);
 
-    fillForm("phase1-offline", "1");
+    fillForm("phase1-offline", "1", "secret-key");
     fireEvent.click(screen.getByRole("button", { name: "Run test" }));
 
     await waitFor(() => {

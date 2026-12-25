@@ -12,9 +12,9 @@ NORMAL_PATH = "/api/demo"
 ERROR_PATH = "/api/missing"
 CLIENT_ID = "phase7-evaluation-client"
 
-OBSERVATION_INTERVAL_SECONDS = 2.0
-STATIC_LIMIT = 5
-ADAPTIVE_INITIAL_LIMIT = 5
+OBSERVATION_INTERVAL_SECONDS = 30.0
+STATIC_LIMIT = 20
+ADAPTIVE_INITIAL_LIMIT = 20
 TRACE_SEED = 2026
 
 
@@ -103,9 +103,9 @@ def build_scenarios() -> dict[str, Scenario]:
     scenarios = [
         _build_scenario(
             name="normal",
-            description="Sustained low-rate legitimate traffic below the configured limit.",
+            description="Sustained legitimate traffic at the canonical 20 RPS training profile.",
             phase_specs=[
-                ("normal", 10.0, 2.0, NORMAL_PATH, True, "normal"),
+                ("normal", 30.0, 20.0, NORMAL_PATH, True, "normal"),
             ],
             adaptation_phase=None,
             adaptation_direction=None,
@@ -113,11 +113,11 @@ def build_scenarios() -> dict[str, Scenario]:
         ),
         _build_scenario(
             name="legitimate_burst",
-            description="Low-rate baseline, a high-rate legitimate burst, and a normal tail.",
+            description="Canonical baseline, a high-rate legitimate burst, and a canonical tail.",
             phase_specs=[
-                ("baseline", 4.0, 2.0, NORMAL_PATH, True, "normal"),
-                ("burst", 4.0, 8.0, NORMAL_PATH, True, "normal"),
-                ("tail", 4.0, 2.0, NORMAL_PATH, True, "normal"),
+                ("baseline", 30.0, 20.0, NORMAL_PATH, True, "normal"),
+                ("burst", 30.0, 60.0, NORMAL_PATH, True, "normal"),
+                ("tail", 30.0, 20.0, NORMAL_PATH, True, "normal"),
             ],
             adaptation_phase="burst",
             adaptation_direction="any",
@@ -125,11 +125,11 @@ def build_scenarios() -> dict[str, Scenario]:
         ),
         _build_scenario(
             name="error_heavy",
-            description="Normal baseline, error-heavy traffic, then normal recovery traffic.",
+            description="Canonical baseline, error-heavy traffic, then canonical recovery traffic.",
             phase_specs=[
-                ("baseline", 4.0, 2.0, NORMAL_PATH, True, "normal"),
-                ("abnormal", 6.0, 3.0, ERROR_PATH, False, "anomaly"),
-                ("recovery", 4.0, 2.0, NORMAL_PATH, True, "normal"),
+                ("baseline", 30.0, 20.0, NORMAL_PATH, True, "normal"),
+                ("abnormal", 30.0, 30.0, ERROR_PATH, False, "anomaly"),
+                ("recovery", 30.0, 20.0, NORMAL_PATH, True, "normal"),
             ],
             adaptation_phase="abnormal",
             adaptation_direction="decrease",
@@ -137,10 +137,10 @@ def build_scenarios() -> dict[str, Scenario]:
         ),
         _build_scenario(
             name="recovery",
-            description="Error-heavy traffic followed by a long normal recovery period.",
+            description="Error-heavy traffic followed by a long canonical recovery period.",
             phase_specs=[
-                ("abnormal", 6.0, 3.0, ERROR_PATH, False, "anomaly"),
-                ("recovery", 12.0, 2.0, NORMAL_PATH, True, "normal"),
+                ("abnormal", 30.0, 30.0, ERROR_PATH, False, "anomaly"),
+                ("recovery", 60.0, 20.0, NORMAL_PATH, True, "normal"),
             ],
             adaptation_phase="recovery",
             adaptation_direction="increase",

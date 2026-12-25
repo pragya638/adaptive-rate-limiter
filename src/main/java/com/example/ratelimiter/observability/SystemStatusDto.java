@@ -12,7 +12,8 @@ public record SystemStatusDto(
         StoreStatus store,
         MonitoringStatus monitoring,
         MlStatus ml,
-        AdaptiveStatusDto adaptive) {
+        AdaptiveStatusDto adaptive,
+        ModeStatus modes) {
 
     public record BackendStatus(String status, String service) {
     }
@@ -35,7 +36,11 @@ public record SystemStatusDto(
             boolean verified,
             String status,
             String detail,
-            String fallbackMode) {
+            String fallbackMode,
+            boolean degraded,
+            Instant lastFailureAt,
+            Instant lastSuccessAt,
+            String lastFailureDetail) {
     }
 
     public record MonitoringStatus(
@@ -44,7 +49,11 @@ public record SystemStatusDto(
             double ewmaAlpha,
             int pendingWindows,
             Instant lastCompletedAt,
-            AdaptiveStatusDto.TrafficWindowStatus latestWindow) {
+            AdaptiveStatusDto.TrafficWindowStatus latestWindow,
+            Integer adaptiveStatusOutboxPending,
+            Boolean adaptiveStatusOutboxAvailable,
+            Long adaptiveStatusOutboxOldestSequence,
+            Instant adaptiveStatusOutboxOldestPublishedAt) {
     }
 
     public record MlStatus(
@@ -61,6 +70,16 @@ public record SystemStatusDto(
             String lastFailureDetail,
             String detail,
             MlModelInfo modelInfo) {
+    }
+
+    public record ModeStatus(
+            String globalLimiterMode,
+            boolean globalAdaptiveConfigured,
+            boolean mlOnlyEvaluationMode,
+            boolean gatewayAdaptiveEnabled,
+            String gatewayAdaptiveMode,
+            String modeSwitchNote,
+            String gatewayLimiterState) {
     }
 
     public record MlModelInfo(

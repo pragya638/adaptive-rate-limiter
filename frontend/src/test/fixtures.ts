@@ -1,6 +1,7 @@
 import type {
   AdaptiveStatus,
   DashboardHistory,
+  GatewayAdaptiveStatus,
   HealthStatus,
   MlHealth,
   SystemStatus,
@@ -75,6 +76,68 @@ export function statusFixture(
       explanation: "Traffic is below the adaptive target range.",
       evaluatedAt: "2026-01-01T10:00:31Z",
     },
+    ...overrides,
+  };
+}
+
+export function gatewayAdaptiveFixture(
+  overrides: Partial<GatewayAdaptiveStatus> = {},
+): GatewayAdaptiveStatus {
+  return {
+    enabled: true,
+    mode: "ADAPTIVE",
+    ewmaAlpha: 0.3,
+    observationIntervalSeconds: 30,
+    cooldownSeconds: 30,
+    minLimit: 1,
+    maxLimit: 5,
+    initialLimit: 5,
+    targets: [
+      {
+        targetId: 34,
+        configuredLimit: 5,
+        currentLimit: 5,
+        pendingRequests: 0,
+        currentRequestRatePerSecond: 0.06666666666666667,
+        ewmaRequestRatePerSecond: 0.022,
+        trend: "FALLING",
+        lastDecision: "KEEP_LIMIT",
+        consecutiveNormalWindows: 130,
+        consecutiveGrowthWindows: 0,
+        version: 480,
+        lastEvaluatedAt: "2026-12-22T13:59:49.636Z",
+        lastChangedAt: "2026-12-22T12:50:27.993Z",
+        lastDecisionAt: "2026-12-22T13:59:49.636Z",
+        lastWindowRequests: 2,
+        windowErrorRate: 0,
+        anomaly: false,
+        anomalyScore: 0.5535128055524721,
+        anomalyPrediction: "normal",
+        lastAnomalyAt: "2026-12-22T12:46:00.066Z",
+      },
+    ],
+    recentDecisions: [
+      {
+        targetId: 34,
+        previousLimit: 4,
+        newLimit: 5,
+        currentRps: 0.06666666666666667,
+        ewmaRps: 0.022,
+        trend: "FALLING",
+        timestamp: "2026-12-22T12:50:27.993Z",
+        reason: "Traffic stayed calm below the target range for the recovery window.",
+      },
+      {
+        targetId: 34,
+        previousLimit: 4,
+        newLimit: 3,
+        currentRps: 5.2,
+        ewmaRps: 3.8,
+        trend: "ANOMALY",
+        timestamp: "2026-12-22T12:43:59.805Z",
+        reason: "ML anomaly detected (score=0.6204385905064155); reducing limit.",
+      },
+    ],
     ...overrides,
   };
 }

@@ -1,6 +1,7 @@
 package com.example.ratelimiter.adaptive.integration;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -20,6 +21,7 @@ import com.example.ratelimiter.adaptive.AnomalyAssessmentProvider;
 import com.example.ratelimiter.adaptive.DecisionAction;
 import com.example.ratelimiter.adaptive.lock.AdaptiveEvaluationLock;
 import com.example.ratelimiter.monitoring.CompletedWindowStore;
+import com.example.ratelimiter.monitoring.InMemoryCompletedWindowStore;
 import com.example.ratelimiter.monitoring.TrafficMetricsDto;
 
 class AdaptiveEvaluationSchedulerLockTest {
@@ -32,7 +34,7 @@ class AdaptiveEvaluationSchedulerLockTest {
 
     @BeforeEach
     void setUp() {
-        completedWindowStore = new CompletedWindowStore();
+        completedWindowStore = new InMemoryCompletedWindowStore();
         anomalyProvider = mock(AnomalyAssessmentProvider.class);
         advisor = mock(AdaptiveLimitAdvisor.class);
         lock = mock(AdaptiveEvaluationLock.class);
@@ -44,7 +46,9 @@ class AdaptiveEvaluationSchedulerLockTest {
                 Instant.parse("2026-11-04T00:00:00Z"),
                 Instant.parse("2026-11-04T00:00:30Z"), 30.0));
         when(anomalyProvider.assess(any())).thenReturn(AnomalyAssessment.unavailable());
-        when(advisor.evaluateAndApply(any(), any())).thenReturn(new AdaptiveDecision(
+        when(lock.renew()).thenReturn(true);
+        when(lock.isValid()).thenReturn(true);
+        when(advisor.evaluateAndApply(any(), any(), anyLong(), anyLong())).thenReturn(new AdaptiveDecision(
                 DecisionAction.KEEP_LIMIT, 10, 10, "KEEP", "test", Instant.now()));
     }
 
@@ -54,7 +58,8 @@ class AdaptiveEvaluationSchedulerLockTest {
 
         scheduler.evaluate();
 
-        verifyNoInteractions(anomalyProvider, advisor);
+        verifyNoInteractions(anomalyProvider);
+        verify(advisor, never()).evaluateAndApply(any(), any(), anyLong(), anyLong());
         verify(lock, never()).release();
     }
 
@@ -75,7 +80,7 @@ class AdaptiveEvaluationSchedulerLockTest {
 
         scheduler.evaluate();
 
-        verify(advisor).evaluateAndApply(any(), any());
+        verify(advisor).evaluateAndApply(any(), any(), anyLong(), anyLong());
         verify(lock).release();
     }
 

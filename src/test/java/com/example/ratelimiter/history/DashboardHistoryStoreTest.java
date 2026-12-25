@@ -22,7 +22,7 @@ class DashboardHistoryStoreTest {
 
     @Test
     void keepsOnlyTheNewestRecordsForEachSeries() {
-        DashboardHistoryStore store = new DashboardHistoryStore(2);
+        InMemoryDashboardHistoryStore store = new InMemoryDashboardHistoryStore(2);
 
         for (int i = 1; i <= 4; i++) {
             store.recordTraffic(traffic(i));
@@ -43,11 +43,12 @@ class DashboardHistoryStoreTest {
         assertThat(snapshot.limits())
                 .extracting(LimitRecord::windowSequence)
                 .containsExactly(3L, 4L);
+        assertThat(store.latestWindowSequence()).isEqualTo(4L);
     }
 
     @Test
     void ignoresDuplicateAndOlderSequences() {
-        DashboardHistoryStore store = new DashboardHistoryStore(10);
+        InMemoryDashboardHistoryStore store = new InMemoryDashboardHistoryStore(10);
 
         store.recordTraffic(traffic(2));
         store.recordTraffic(traffic(2));
@@ -56,11 +57,12 @@ class DashboardHistoryStoreTest {
         assertThat(store.snapshot().traffic())
                 .extracting(TrafficRecord::windowSequence)
                 .containsExactly(2L);
+        assertThat(store.latestWindowSequence()).isEqualTo(2L);
     }
 
     @Test
     void snapshotsAreImmutableCopies() {
-        DashboardHistoryStore store = new DashboardHistoryStore(10);
+        InMemoryDashboardHistoryStore store = new InMemoryDashboardHistoryStore(10);
         store.recordTraffic(traffic(1));
 
         List<TrafficRecord> snapshot = store.snapshot().traffic();
@@ -73,7 +75,7 @@ class DashboardHistoryStoreTest {
 
     @Test
     void concurrentReadersAndWriterDoNotCorruptTheStore() throws Exception {
-        DashboardHistoryStore store = new DashboardHistoryStore(25);
+        InMemoryDashboardHistoryStore store = new InMemoryDashboardHistoryStore(25);
         AtomicBoolean running = new AtomicBoolean(true);
         AtomicInteger snapshotCount = new AtomicInteger();
         CountDownLatch readersReady = new CountDownLatch(3);

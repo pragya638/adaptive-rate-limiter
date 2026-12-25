@@ -33,7 +33,7 @@ class RedisRateLimiterMultiInstanceIntegrationTest {
         }
 
         RedisRateLimitProperties redisProperties = new RedisRateLimitProperties();
-        redisProperties.setKeyPrefix("rl-test-multi");
+        redisProperties.setKeyPrefix(server.keyPrefix("rl-test-multi"));
         redisProperties.setTtlGrace(Duration.ZERO);
 
         AdaptiveEngineProperties engineProperties = new AdaptiveEngineProperties();
@@ -60,8 +60,8 @@ class RedisRateLimiterMultiInstanceIntegrationTest {
     @BeforeEach
     void resetSharedState() {
         Assumptions.assumeTrue(server != null, RedisTestServer.UNAVAILABLE_REASON);
-        server.flush();
-        limitStore.updateLimit(5);
+        server.cleanNamespace();
+        limitStore.updateState(limitStore.getState().version(), 5);
     }
 
     @Test

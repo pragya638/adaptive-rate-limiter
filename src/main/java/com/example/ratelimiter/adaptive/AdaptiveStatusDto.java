@@ -22,14 +22,34 @@ public record AdaptiveStatusDto(
         AnomalyStatus latestAnomaly,
         FeatureVectorStatus latestFeatureVector,
         TrafficWindowStatus trafficWindow,
-        DecisionStatus lastDecision) {
+        DecisionStatus lastDecision,
+        String statusSource) {
+
+    public AdaptiveStatusDto(boolean enabled, String mode, int currentLimit, int minLimit, int maxLimit,
+            int initialLimit, Instant lastEvaluationAt, Instant lastAdaptationAt, AnomalyStatus latestAnomaly,
+            FeatureVectorStatus latestFeatureVector, TrafficWindowStatus trafficWindow, DecisionStatus lastDecision) {
+        this(enabled, mode, currentLimit, minLimit, maxLimit, initialLimit, lastEvaluationAt, lastAdaptationAt,
+                latestAnomaly, latestFeatureVector, trafficWindow, lastDecision, "NONE");
+    }
 
     public record AnomalyStatus(
             boolean available,
             Boolean isAnomaly,
             Double anomalyScore,
             String prediction,
-            String model) {
+            String model,
+            String modelVersion,
+            String predictionTimestamp,
+            String status,
+            String unavailableReason,
+            TrafficWindowStatus inputWindow,
+            FeatureVectorStatus inputFeatures) {
+        public AnomalyStatus(boolean available, Boolean isAnomaly, Double anomalyScore, String prediction,
+                String model) {
+            this(available, isAnomaly, anomalyScore, prediction, model, null, null,
+                    available ? "AVAILABLE" : "UNAVAILABLE", available ? null : "ML assessment unavailable",
+                    null, null);
+        }
     }
 
     public record FeatureVectorStatus(

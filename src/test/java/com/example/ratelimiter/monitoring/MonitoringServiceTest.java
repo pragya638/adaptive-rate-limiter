@@ -14,6 +14,9 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.example.ratelimiter.history.DashboardHistoryDto.TrafficRecord;
+import com.example.ratelimiter.history.InMemoryDashboardHistoryStore;
+
 class MonitoringServiceTest {
 
     static class FixedClock extends Clock {
@@ -46,21 +49,17 @@ class MonitoringServiceTest {
         MonitoringProperties props = new TestProps(0.5, Duration.ofSeconds(10));
         MonitoringService service = new MonitoringService(metrics, props);
 
-        // Generate requests in first interval window
         metrics.recordRequest();
         metrics.recordRequest();
         clock.advance(Duration.ofSeconds(10));
         service.updateObservations();
-        assertEquals(0.2, metrics.getCurrentRequestRatePerSecond(), 1e-9); // 2 requests / 10s
+        assertEquals(0.2, metrics.getCurrentRequestRatePerSecond(), 1e-9);
         assertEquals(0.2, service.getEwmaCalculator().getSmoothed(), 1e-9);
 
-        // Second interval with different rate
         metrics.recordRequest();
         clock.advance(Duration.ofSeconds(10));
         service.updateObservations();
-        // rate for second window is 1/10 = 0.1
         assertEquals(0.1, metrics.getCurrentRequestRatePerSecond(), 1e-9);
-        // EWMA with alpha 0.5: 0.5*0.1 + 0.5*0.2 = 0.15
         assertEquals(0.15, service.getEwmaCalculator().getSmoothed(), 1e-9);
     }
 
@@ -98,7 +97,6 @@ class MonitoringServiceTest {
         for (int i = 0; i < 20; i++) {
             metrics.recordRequest();
         }
-        // The scheduler ran late: the window is 25s, not the nominal 10s.
         clock.advance(Duration.ofSeconds(25));
         service.updateObservations();
         var dto = service.getMetrics();
@@ -114,7 +112,7 @@ class MonitoringServiceTest {
         FixedClock clock = new FixedClock(Instant.parse("2025-01-01T00:00:00Z"));
         TrafficMetrics metrics = new TrafficMetrics(clock);
         MonitoringProperties props = new TestProps(0.5, Duration.ofSeconds(10));
-        CompletedWindowStore store = new CompletedWindowStore();
+        CompletedWindowStore store = new InMemoryCompletedWindowStore();
         MonitoringService service = new MonitoringService(metrics, props, store);
 
         metrics.recordRequest();
@@ -143,7 +141,7 @@ class MonitoringServiceTest {
         FixedClock clock = new FixedClock(Instant.parse("2025-01-01T00:00:00Z"));
         TrafficMetrics metrics = new TrafficMetrics(clock);
         MonitoringProperties props = new TestProps(0.5, Duration.ofSeconds(10));
-        CompletedWindowStore store = new CompletedWindowStore();
+        CompletedWindowStore store = new InMemoryCompletedWindowStore();
         MonitoringService service = new MonitoringService(metrics, props, store);
 
         metrics.recordRequest();
@@ -164,7 +162,7 @@ class MonitoringServiceTest {
         FixedClock clock = new FixedClock(Instant.parse("2025-01-01T00:00:00Z"));
         TrafficMetrics metrics = new TrafficMetrics(clock);
         MonitoringProperties props = new TestProps(0.5, Duration.ofSeconds(10));
-        CompletedWindowStore store = new CompletedWindowStore();
+        CompletedWindowStore store = new InMemoryCompletedWindowStore();
         List<TrafficMetricsDto> notified = new ArrayList<>();
         List<Integer> storeSizeAtNotification = new ArrayList<>();
         CompletedWindowListener listener = window -> {
@@ -181,8 +179,6 @@ class MonitoringServiceTest {
         assertEquals(1, notified.size());
         assertEquals(1L, notified.get(0).getWindowSequence());
         assertEquals(2L, notified.get(0).getWindowRequestCount());
-        // Publication must precede notification: the window is already queued
-        // when the listener runs.
         assertEquals(1, storeSizeAtNotification.get(0));
     }
 
@@ -191,7 +187,7 @@ class MonitoringServiceTest {
         FixedClock clock = new FixedClock(Instant.parse("2025-01-01T00:00:00Z"));
         TrafficMetrics metrics = new TrafficMetrics(clock);
         MonitoringProperties props = new TestProps(0.5, Duration.ofSeconds(10));
-        CompletedWindowStore store = new CompletedWindowStore();
+        CompletedWindowStore store = new InMemoryCompletedWindowStore();
         CompletedWindowListener failing = window -> {
             throw new IllegalStateException("boom");
         };
@@ -208,11 +204,31 @@ class MonitoringServiceTest {
     }
 
     @Test
+    void initializesSequenceAbovePersistedDashboardHistory() {
+        Instant start = Instant.parse("2025-01-01T00:00:00Z");
+        FixedClock clock = new FixedClock(start);
+        TrafficMetrics metrics = new TrafficMetrics(clock);
+        MonitoringProperties props = new TestProps(0.5, Duration.ofSeconds(10));
+        InMemoryDashboardHistoryStore history = new InMemoryDashboardHistoryStore(10);
+        history.recordTraffic(new TrafficRecord(
+                42L, start, start.plusSeconds(10), 1, 1, 0, 0, 0, 0, 0));
+
+        MonitoringService service = new MonitoringService(
+                metrics, props, new InMemoryCompletedWindowStore(), List.of(),
+                new InMemoryMonitoringWindowSequenceAllocator(), null, history);
+
+        clock.advance(Duration.ofSeconds(10));
+        service.updateObservations();
+
+        assertEquals(43L, service.getMetrics().getWindowSequence());
+    }
+
+    @Test
     void updateObservationsNotifiesListenersOncePerWindow() {
         FixedClock clock = new FixedClock(Instant.parse("2025-01-01T00:00:00Z"));
         TrafficMetrics metrics = new TrafficMetrics(clock);
         MonitoringProperties props = new TestProps(0.5, Duration.ofSeconds(10));
-        CompletedWindowStore store = new CompletedWindowStore();
+        CompletedWindowStore store = new InMemoryCompletedWindowStore();
         List<Long> sequences = new ArrayList<>();
         MonitoringService service = new MonitoringService(metrics, props, store,
                 List.of(window -> sequences.add(window.getWindowSequence())));
@@ -244,11 +260,9 @@ class MonitoringServiceTest {
         assertEquals(totalBefore, dto.getTotalRequests());
         assertEquals(rateBefore, metrics.getCurrentRequestRatePerSecond(), 1e-9);
         assertEquals(ewmaBefore, service.getEwmaCalculator().getSmoothed(), 1e-9);
-        // calling again should not change state
         service.getMetrics();
         assertEquals(totalBefore, metrics.getTotalRequests());
         assertEquals(rateBefore, metrics.getCurrentRequestRatePerSecond(), 1e-9);
         assertEquals(ewmaBefore, service.getEwmaCalculator().getSmoothed(), 1e-9);
     }
 }
-

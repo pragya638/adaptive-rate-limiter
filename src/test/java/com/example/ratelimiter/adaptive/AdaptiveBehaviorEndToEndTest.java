@@ -12,7 +12,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.example.ratelimiter.adaptive.store.AdaptiveLimitStore;
+import com.example.ratelimiter.adaptive.store.InMemoryAdaptiveLimitStore;
 import com.example.ratelimiter.ratelimit.DynamicRateLimiter;
+import com.example.ratelimiter.ratelimit.store.InMemoryCounterStore;
 
 /**
  * Deterministic end-to-end behaviour of the adaptive loop without the HTTP or
@@ -47,8 +50,10 @@ class AdaptiveBehaviorEndToEndTest {
         integration.setCooldownSeconds(0);
 
         clock = new TestClock(Instant.parse("2026-11-04T00:00:00Z"));
-        limiter = new DynamicRateLimiter(5, 1, 50, WINDOW, clock);
-        engine = new AdaptiveDecisionEngine(properties, clock);
+        AdaptiveLimitStore sharedStore = new InMemoryAdaptiveLimitStore(5, 1, 50);
+        limiter = new DynamicRateLimiter(1, 50, WINDOW, clock,
+                new InMemoryCounterStore(), sharedStore);
+        engine = new AdaptiveDecisionEngine(properties, clock, sharedStore);
         advisor = new AdaptiveLimitAdvisor(engine, limiter, integration, clock);
     }
 

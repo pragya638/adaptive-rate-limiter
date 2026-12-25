@@ -4,6 +4,10 @@ import { apiErrorMessage } from "../api/client";
 import { AnomalyHistoryChart } from "../components/charts/AnomalyHistoryChart";
 import { AnomalySummaryCard } from "../components/dashboard/AnomalySummaryCard";
 import { CsvExportButton } from "../components/dashboard/CsvExportButton";
+import {
+  GatewayAnomalyCard,
+  GatewayDecisionsCard,
+} from "../components/dashboard/GatewayAdaptivePanel";
 import { HistoryNotice } from "../components/dashboard/HistoryNotice";
 import { HistoryRangeToolbar } from "../components/dashboard/HistoryRangeToolbar";
 import { MlServiceStatusCard } from "../components/dashboard/MlServiceStatusCard";
@@ -30,6 +34,7 @@ export function AnomaliesPage() {
   const {
     statusQuery,
     systemStatusQuery,
+    gatewayAdaptiveQuery,
     historyQuery,
     historyData,
   } = useDashboardData();
@@ -88,7 +93,7 @@ export function AnomaliesPage() {
       <PageHeader
         eyebrow="Intelligence"
         title="Anomaly Detection"
-        description="Inspect the latest Isolation Forest assessment, exact backend features, and assessments retained by the server. Scores are anomaly signals, not calibrated probabilities."
+        description="Inspect the latest Isolation Forest assessment, gateway target assessment and decisions, exact backend features, and assessments retained by the server. Scores are anomaly signals, not calibrated probabilities."
         actions={<ModeBadge mode={status?.mode} />}
       />
 
@@ -112,6 +117,8 @@ export function AnomaliesPage() {
           disabled={rawAnomalies.length === 0}
         />
       </HistoryRangeToolbar>
+
+      <GatewayAnomalyCard query={gatewayAdaptiveQuery} />
 
       {!status?.enabled ? (
         <>
@@ -366,6 +373,8 @@ export function AnomaliesPage() {
           </SectionCard>
         </>
       )}
+
+      <GatewayDecisionsCard query={gatewayAdaptiveQuery} />
 
       <HistoryNotice historyQuery={historyQuery} />
     </div>

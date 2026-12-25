@@ -4,7 +4,6 @@ import {
   LayoutDashboard,
   ServerCog,
   ShieldAlert,
-  Sparkles,
   type LucideIcon,
 } from "lucide-react";
 
@@ -22,7 +21,7 @@ export interface NavGroup {
 
 export const navigationGroups: NavGroup[] = [
   {
-    label: "Operations",
+    label: "Monitor",
     items: [
       {
         label: "Overview",
@@ -31,54 +30,42 @@ export const navigationGroups: NavGroup[] = [
         description: "Operational snapshot",
       },
       {
-        label: "Rate Limiting",
-        path: "/rate-limiting",
-        icon: Gauge,
-        description: "Static and adaptive views",
-      },
-      {
-        label: "Traffic Monitoring",
-        path: "/traffic",
+        label: "Live Traffic",
+        path: "/live-traffic",
         icon: Activity,
-        description: "Windows, rates and outcomes",
+        description: "Rates, windows and outcomes",
       },
-    ],
-  },
-  {
-    label: "Intelligence",
-    items: [
       {
         label: "Anomaly Detection",
-        path: "/anomalies",
+        path: "/anomaly-detection",
         icon: ShieldAlert,
         description: "Isolation Forest assessments",
       },
-      {
-        label: "Adaptive Decisions",
-        path: "/decisions",
-        icon: Sparkles,
-        description: "Controller output timeline",
-      },
     ],
   },
   {
-    label: "Platform",
+    label: "APIs",
     items: [
       {
-        label: "System Status",
-        path: "/system-status",
+        label: "API Activity",
+        path: "/api-activity",
+        icon: Gauge,
+        description: "Real gateway request log",
+      },
+      {
+        label: "API Services",
+        path: "/api-services",
         icon: ServerCog,
-        description: "Dependencies and visibility",
+        description: "Observed targets and endpoints",
       },
     ],
   },
 ];
 
 export const pageMeta: Record<string, { title: string; section: string }> = {
-  "/overview": { title: "Overview", section: "Operations" },
-  "/rate-limiting": { title: "Rate Limiting", section: "Operations" },
-  "/traffic": { title: "Traffic Monitoring", section: "Operations" },
-  "/anomalies": { title: "Anomaly Detection", section: "Intelligence" },
-  "/decisions": { title: "Adaptive Decisions", section: "Intelligence" },
-  "/system-status": { title: "System Status", section: "Platform" },
+  "/overview": { title: "Overview", section: "Monitor" },
+  "/live-traffic": { title: "Live Traffic", section: "Monitor" },
+  "/anomaly-detection": { title: "Anomaly Detection", section: "Monitor" },
+  "/api-activity": { title: "API Activity", section: "APIs" },
+  "/api-services": { title: "API Services", section: "APIs" },
 };

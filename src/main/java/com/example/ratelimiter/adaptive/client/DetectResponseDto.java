@@ -9,6 +9,10 @@ public class DetectResponseDto {
     @JsonProperty("anomaly_score")
     private Double anomalyScore;
     private String model;
+    @JsonProperty("model_version")
+    private String modelVersion;
+    @JsonProperty("prediction_timestamp")
+    private String predictionTimestamp;
 
     public DetectResponseDto() {
     }
@@ -43,5 +47,21 @@ public class DetectResponseDto {
 
     public void setModel(String model) {
         this.model = model;
+    }
+
+    public String getModelVersion() {
+        return modelVersion;
+    }
+
+    public void setModelVersion(String modelVersion) {
+        this.modelVersion = modelVersion;
+    }
+
+    public String getPredictionTimestamp() {
+        return predictionTimestamp;
+    }
+
+    public void setPredictionTimestamp(String predictionTimestamp) {
+        this.predictionTimestamp = predictionTimestamp;
     }
 }

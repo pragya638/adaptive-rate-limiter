@@ -10,6 +10,7 @@ import { api } from "../api/client";
 import type {
   AdaptiveStatus,
   DashboardHistory,
+  GatewayAdaptiveStatus,
   HealthStatus,
   SystemStatus,
   TrafficMetrics,
@@ -25,6 +26,7 @@ import {
 export const POLLING = {
   metricsMs: 5_000,
   statusMs: 5_000,
+  gatewayAdaptiveMs: 10_000,
   systemStatusMs: 10_000,
   historyMs: 10_000,
   healthMs: 10_000,
@@ -34,6 +36,7 @@ export const POLLING = {
 export interface DashboardData {
   metricsQuery: UseQueryResult<TrafficMetrics, Error>;
   statusQuery: UseQueryResult<AdaptiveStatus, Error>;
+  gatewayAdaptiveQuery: UseQueryResult<GatewayAdaptiveStatus, Error>;
   systemStatusQuery: UseQueryResult<SystemStatus, Error>;
   historyQuery: UseQueryResult<DashboardHistory, Error>;
   healthQuery: UseQueryResult<HealthStatus, Error>;
@@ -64,6 +67,16 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     staleTime: POLLING.statusMs - 1_000,
+    retry: 1,
+  });
+
+  const gatewayAdaptiveQuery = useQuery({
+    queryKey: ["gateway-adaptive-status"],
+    queryFn: ({ signal }) => api.gatewayAdaptiveStatus(signal),
+    refetchInterval: POLLING.gatewayAdaptiveMs,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    staleTime: POLLING.gatewayAdaptiveMs - 1_000,
     retry: 1,
   });
 
@@ -106,6 +119,7 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
     () => ({
       metricsQuery,
       statusQuery,
+      gatewayAdaptiveQuery,
       systemStatusQuery,
       historyQuery,
       healthQuery,
@@ -118,6 +132,7 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
     [
       metricsQuery,
       statusQuery,
+      gatewayAdaptiveQuery,
       systemStatusQuery,
       historyQuery,
       healthQuery,

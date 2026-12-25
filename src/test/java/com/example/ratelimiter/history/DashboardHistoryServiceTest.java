@@ -22,7 +22,7 @@ class DashboardHistoryServiceTest {
         DashboardHistoryProperties properties = new DashboardHistoryProperties();
         properties.setMaxRecords(10);
         DashboardHistoryService service = new DashboardHistoryService(
-                new DashboardHistoryStore(properties), properties, Clock.fixed(NOW, ZoneOffset.UTC));
+                new InMemoryDashboardHistoryStore(properties), properties, Clock.fixed(NOW, ZoneOffset.UTC));
 
         service.recordTrafficWindow(window());
         service.recordEvaluation(

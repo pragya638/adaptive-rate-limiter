@@ -59,6 +59,16 @@ public class TrafficMetrics {
     }
 
     public void closeWindow(Duration windowDuration) {
+        closeWindow(windowDuration, null);
+    }
+
+    /**
+     * Closes the current window. If {@code sequenceAllocator} is provided, it
+     * is the source of the published window sequence; otherwise the legacy local
+     * counter is incremented. Allocators must be monotonic and initialized above
+     * the shared lastProcessedWindowSequence to prevent post-restart reuse.
+     */
+    public void closeWindow(Duration windowDuration, MonitoringWindowSequenceAllocator sequenceAllocator) {
         if (windowDuration == null || windowDuration.isZero() || windowDuration.isNegative()) {
             windowDuration = Duration.ofSeconds(1);
         }
@@ -96,7 +106,26 @@ public class TrafficMetrics {
         observationTimestamp.set(clock.instant());
         // Publish the sequence last so readers that observe a new sequence also
         // see the matching window counts, rates, and timestamps.
-        windowSequence.incrementAndGet();
+        long nextSequence = sequenceAllocator == null
+                ? windowSequence.incrementAndGet()
+                : sequenceAllocator.nextSequence();
+        if (nextSequence <= 0) {
+            nextSequence = windowSequence.incrementAndGet();
+        }
+        final long resolvedSequence = nextSequence;
+        windowSequence.updateAndGet(current -> Math.max(current, resolvedSequence));
+
+    }
+
+    /**
+     * Rebase local sequence after restart. Never moves backwards.
+     */
+    public void initializeWindowSequence(long lastProcessedWindowSequence) {
+        if (lastProcessedWindowSequence == Long.MIN_VALUE) {
+            return;
+        }
+        long floor = Math.max(0L, lastProcessedWindowSequence);
+        windowSequence.updateAndGet(current -> Math.max(current, floor));
     }
 
     public long getTotalRequests() { return totalRequests.get(); }

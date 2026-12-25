@@ -1,4 +1,4 @@
-﻿spring:
+spring:
   application:
     name: adaptive-rate-limiter
   task:
@@ -12,9 +12,107 @@
       port: ${REDIS_PORT:6379}
       timeout: 500ms
       connect-timeout: 500ms
+  datasource:
+    url: ${DB_URL:jdbc:h2:file:./data/ratelimiter;DB_CLOSE_ON_EXIT=FALSE}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: ${JPA_DDL_AUTO:update}
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
 
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
+
+# Public inbound API gateway (/gateway/{targetId}/**). Requests are
+# authenticated, limited per client, and forwarded to a registered target.
+gateway:
+  enabled: ${GATEWAY_ENABLED:true}
+  require-client-api-key: ${GATEWAY_REQUIRE_CLIENT_API_KEY:true}
+  max-request-body-bytes: ${GATEWAY_MAX_REQUEST_BODY_BYTES:1048576}
+  forward-client-headers: ${GATEWAY_FORWARD_CLIENT_HEADERS:true}
+  # Per-target EWMA adaptive limits. Disabled by default so existing static
+  # target limits are unchanged unless explicitly enabled.
+  adaptive:
+    enabled: ${GATEWAY_ADAPTIVE_ENABLED:false}
+    mode: ${GATEWAY_ADAPTIVE_MODE:ADAPTIVE}
+    # When true, each observation window is also scored by the Isolation Forest
+    # ML service; a positive anomaly classification reduces the effective limit.
+    ml-enabled: ${GATEWAY_ADAPTIVE_ML_ENABLED:false}
+    ewma-alpha: ${GATEWAY_ADAPTIVE_EWMA_ALPHA:0.3}
+    observation-interval: ${GATEWAY_ADAPTIVE_OBSERVATION_INTERVAL:30s}
+    cooldown: ${GATEWAY_ADAPTIVE_COOLDOWN:10s}
+    min-limit: ${GATEWAY_ADAPTIVE_MIN_LIMIT:1}
+    max-limit: ${GATEWAY_ADAPTIVE_MAX_LIMIT:1000}
+    initial-limit: ${GATEWAY_ADAPTIVE_INITIAL_LIMIT:5}
+    increase-step: ${GATEWAY_ADAPTIVE_INCREASE_STEP:1}
+    decrease-step: ${GATEWAY_ADAPTIVE_DECREASE_STEP:10}
+    decrease-factor: ${GATEWAY_ADAPTIVE_DECREASE_FACTOR:0.2}
+    spike-ratio-threshold: ${GATEWAY_ADAPTIVE_SPIKE_RATIO_THRESHOLD:1.5}
+    calm-ratio-threshold: ${GATEWAY_ADAPTIVE_CALM_RATIO_THRESHOLD:0.75}
+    recovery-windows: ${GATEWAY_ADAPTIVE_RECOVERY_WINDOWS:3}
+    max-tracked-targets: ${GATEWAY_ADAPTIVE_MAX_TRACKED_TARGETS:10000}
+  replay:
+    base-url: ${GATEWAY_REPLAY_BASE_URL:}
+    client-id: ${GATEWAY_REPLAY_CLIENT_ID:traffic-replay}
+    api-key: ${GATEWAY_REPLAY_API_KEY:}
+    dataset-client-id: ${GATEWAY_REPLAY_DATASET_CLIENT_ID:dataset-replay}
+    dataset-api-key: ${GATEWAY_REPLAY_DATASET_API_KEY:${GATEWAY_REPLAY_API_KEY:}}
+    # Trusted server-side source mapping. Client-supplied headers cannot override this.
+    client-sources:
+      traffic-replay: PROFILE_SIMULATION
+      dataset-replay: DATASET_REPLAY
+      phase7-evaluation-client: PROFILE_SIMULATION
+      ecommerce-client: DEMO_CLIENT
+      banking-client: DEMO_CLIENT
+      analytics-client: DEMO_CLIENT
+      smoke: DEMO_CLIENT
+      sharedsmoke: DEMO_CLIENT
+      dashboard: DEMO_CLIENT
+      dashboard-test: DEMO_CLIENT
+    client-names:
+      traffic-replay: Traffic Replay
+      dataset-replay: Dataset Replay
+      ecommerce-client: E-Commerce Store
+      banking-client: Banking App
+      analytics-client: Analytics Service
+      phase7-evaluation-client: Evaluation Runner
+      dashboard-test: Dashboard Test
+      test-client: Test Client
+
+# Platform API registry and outbound request execution.
+app:
+  secrets:
+    # Base64-encoded 16/24/32-byte AES key. When unset a development key is
+    # used (insecure); production must set APP_SECRETS_KEY.
+    key: ${APP_SECRETS_KEY:}
+  management:
+    # Disabled for local development/tests; production enables it in
+    # application-prod.yml and requires MANAGEMENT_API_KEY.
+    enabled: ${MANAGEMENT_ENABLED:false}
+    api-key: ${MANAGEMENT_API_KEY:}
+    api-key-header: ${MANAGEMENT_API_KEY_HEADER:X-Management-Key}
+  outbound:
+    # Never enable this in production. It allows loopback/private targets and
+    # exists only so tests can reach a local stub server.
+    allow-unsafe-targets: ${ALLOW_UNSAFE_TARGETS:false}
+    # Narrow local-dev exception for the exact stub http://127.0.0.1:9090/ping only.
+    allow-local-stub: ${ALLOW_LOCAL_STUB:false}
+    connect-timeout: ${OUTBOUND_CONNECT_TIMEOUT:5s}
+    request-timeout: ${OUTBOUND_REQUEST_TIMEOUT:15s}
+    max-response-bytes: ${OUTBOUND_MAX_RESPONSE_BYTES:1048576}
+    max-redirects: ${OUTBOUND_MAX_REDIRECTS:5}
+  runner:
+    # Server-side paced traffic runs against a registered target.
+    max-requests: ${RUNNER_MAX_REQUESTS:200}
+    min-interval-ms: ${RUNNER_MIN_INTERVAL_MS:100}
+    max-interval-ms: ${RUNNER_MAX_INTERVAL_MS:60000}
+    max-active-runs: ${RUNNER_MAX_ACTIVE_RUNS:2}
+    max-stored-runs: ${RUNNER_MAX_STORED_RUNS:100}
 
 # Static (Phase 1) rate limiter configuration
 rate-limit:
@@ -30,11 +128,37 @@ rate-limit:
     - /api/adaptive/status
     - /api/system-status
     - /api/history
+    - /api/apis
+    - /api/apis/**
+    - /api/tests
+    - /api/tests/**
+    - /api/gateway
+    - /api/gateway/**
   client-id-header: X-Client-Id   # falls back to caller IP when absent
+  max-tracked-clients: 100000     # bounded in-memory counter keys
+  client-identity:
+    enabled: true
+    api-key-header: X-API-Key
+    header-only-clients:
+      - phase7-evaluation-client
+      - dashboard-test
+      - test-client
+      - test-user
+      - phase1-test
+      - client-one
+      - client-two
+      # Local demo traffic clients (see traffic-clients/). They authenticate
+      # with a client id only; disable these in production via configuration.
+      - ecommerce-client
+      - banking-client
+      - analytics-client
+    api-keys:
+      traffic-replay: ${GATEWAY_REPLAY_API_KEY:}
+      dataset-replay: ${GATEWAY_REPLAY_DATASET_API_KEY:${GATEWAY_REPLAY_API_KEY:}}
   redis:
     key-prefix: rl                # all keys start with this prefix
     ttl-grace: 30s                # extra TTL beyond the window
-    failure-mode: open            # open = local fallback; closed = reject while Redis is down
+    failure-mode: open            # open = degraded allow; closed = reject while Redis is down
     failure-log-interval-seconds: 30
 
 # Phase 3: Traffic monitoring and EWMA (tunable)
@@ -42,17 +166,19 @@ monitoring:
   ewma-alpha: 0.3        # 0 < alpha <= 1
   observation-interval: 30s
 
-# Bounded dashboard history. In-memory only: survives page reloads while the
-# backend runs, but resets when the backend restarts.
+# Bounded dashboard history. Persisted in the configured relational database
+# (H2 file by default); the in-memory store is only used by focused unit tests.
 dashboard-history:
   max-records: 120       # per series: traffic, anomalies, decisions, limits
 
 
 
 ml-service:
-  base-url: http://localhost:8000
-  connect-timeout-ms: 1000
-  read-timeout-ms: 1000
+  base-url: ${ML_SERVICE_BASE_URL:http://localhost:8000}
+  connect-timeout-ms: ${ML_CONNECT_TIMEOUT_MS:1000}
+  read-timeout-ms: ${ML_READ_TIMEOUT_MS:1000}
+  evaluation-only:
+    enabled: ${ML_EVALUATION_ONLY_ENABLED:false}
 
 adaptive:
   enabled: false
@@ -75,3 +201,8 @@ adaptive-rate-limiter:
   # growth-ceiling: 500            # optional soft growth cap (unset = max-limit)
   # anomaly-require-corroboration: false
   # spike-requires-corroboration: false
+
+# Local end-to-end demo wiring. Enable with the demo run script; never in prod.
+demo:
+  seed-targets: ${DEMO_SEED_TARGETS:false}
+  upstream-url: ${DEMO_UPSTREAM_URL:http://127.0.0.1:9090/ping}

@@ -20,6 +20,24 @@ public class MlServiceProperties {
 
     private boolean enabled = true;
 
+    private final EvaluationOnly evaluationOnly = new EvaluationOnly();
+
+    public static class EvaluationOnly {
+        /**
+         * Phase 3 ML-only path: evaluate completed traffic windows and expose
+         * predictions without applying any rate-limit decision.
+         */
+        private boolean enabled = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+    }
+
     public String getBaseUrl() {
         return baseUrl;
     }
@@ -50,5 +68,9 @@ public class MlServiceProperties {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public EvaluationOnly getEvaluationOnly() {
+        return evaluationOnly;
     }
 }

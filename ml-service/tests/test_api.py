@@ -42,11 +42,20 @@ def test_detect_returns_documented_structure_for_normal_traffic(client) -> None:
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"is_anomaly", "prediction", "anomaly_score", "model"}
+    assert set(body) == {
+        "is_anomaly",
+        "prediction",
+        "anomaly_score",
+        "model",
+        "model_version",
+        "prediction_timestamp",
+    }
     assert body["model"] == "IsolationForest"
     assert isinstance(body["is_anomaly"], bool)
     assert body["prediction"] in {"normal", "anomaly"}
     assert isinstance(body["anomaly_score"], float)
+    assert isinstance(body["model_version"], str) and body["model_version"]
+    assert isinstance(body["prediction_timestamp"], str) and body["prediction_timestamp"].endswith("Z")
     # A typical window should be labelled normal.
     assert body["prediction"] == "normal"
 
@@ -154,6 +163,7 @@ def test_model_info_reports_expected_fields(client) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["model"] == "IsolationForest"
+    assert isinstance(body["model_version"], str) and "IsolationForest" in body["model_version"]
     assert 0.0 < body["contamination"] <= 0.5
     assert isinstance(body["n_estimators"], int)
     assert body["feature_names"] == [

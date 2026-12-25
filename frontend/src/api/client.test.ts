@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { gatewayAdaptiveFixture } from "../test/fixtures";
 import { ApiError, api } from "./client";
 
 function response(
@@ -17,6 +18,7 @@ function response(
       },
     },
     text: async () => body,
+    json: async () => JSON.parse(body),
   } as unknown as Response;
 }
 
@@ -59,6 +61,24 @@ describe("demo request client", () => {
     expect(result.latencyMs).toBeGreaterThanOrEqual(0);
   });
 
+  it("sends an optional API key only to the demo endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(200, "{}", {}));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.demoRequest("test-client", "secret-key");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/demo",
+      expect.objectContaining({
+        headers: {
+          Accept: "application/json",
+          "X-Client-Id": "test-client",
+          "X-API-Key": "secret-key",
+        },
+      }),
+    );
+  });
+
   it("returns a 429 response without throwing", async () => {
     vi.stubGlobal(
       "fetch",
@@ -92,5 +112,26 @@ describe("demo request client", () => {
     await expect(api.demoRequest("test-client")).rejects.toBeInstanceOf(
       ApiError,
     );
+  });
+
+  it("reads the gateway adaptive status from the backend", async () => {
+    const fixture = gatewayAdaptiveFixture();
+    const fetchMock = vi.fn().mockResolvedValue(
+      response(200, JSON.stringify(fixture), {
+        "content-type": "application/json",
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const status = await api.gatewayAdaptiveStatus();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/gateway/adaptive",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(status.enabled).toBe(true);
+    expect(status.targets[0].currentLimit).toBe(5);
+    expect(status.recentDecisions[0].previousLimit).toBe(4);
+    expect(status.recentDecisions[0].newLimit).toBe(5);
   });
 });

@@ -22,7 +22,7 @@ export function DecisionSummaryCard({
     return (
       <SectionCard
         title="Latest adaptive decision"
-        description="The most recent controller output reported by the backend."
+        description="Global limiter controller output reported by /api/adaptive/status, separate from gateway adaptive decisions."
       >
         <EmptyState
           compact
@@ -38,7 +38,7 @@ export function DecisionSummaryCard({
     return (
       <SectionCard
         title="Latest adaptive decision"
-        description="The most recent controller output reported by the backend."
+        description="Global limiter controller output reported by /api/adaptive/status, separate from gateway adaptive decisions."
       >
         <EmptyState
           compact

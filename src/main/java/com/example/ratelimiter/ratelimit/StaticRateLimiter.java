@@ -55,8 +55,10 @@ public class StaticRateLimiter implements RateLimiter {
         long count = counter.count();
         boolean allowed = count <= maxRequests;
         int remaining = count >= maxRequests ? 0 : (int) (maxRequests - count);
-        long retryAfterSeconds = allowed ? 0L : secondsUntilReset(now, windowStart);
-        return new RateLimitDecision(allowed, maxRequests, remaining, retryAfterSeconds);
+        long resetAfterSeconds = secondsUntilReset(now, windowStart);
+        long retryAfterSeconds = allowed ? 0L : resetAfterSeconds;
+        return new RateLimitDecision(allowed, maxRequests, remaining, retryAfterSeconds,
+                counter.degraded(), counter.failClosed(), resetAfterSeconds);
     }
 
     @Override

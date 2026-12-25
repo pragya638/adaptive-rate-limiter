@@ -29,7 +29,8 @@ import com.example.ratelimiter.ratelimit.RateLimiter;
  */
 @SpringBootTest(properties = {
         "rate-limit.max-requests=3",
-        "rate-limit.window=60s"
+        "rate-limit.window=60s",
+        "rate-limit.client-identity.api-keys.secure-client=secret-key"
 })
 @AutoConfigureMockMvc
 class RateLimitingHttpTest {
@@ -110,8 +111,36 @@ class RateLimitingHttpTest {
         performAs("client-two").andExpect(status().isOk());
     }
 
+    @Test
+    @DisplayName("Unsafe client ids fall back to the connection identity instead of minting new buckets")
+    void unsafeClientIdsFallBackToConnectionIdentity() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            mockMvc.perform(get(DEMO).header("X-Client-Id", "bad|id")).andExpect(status().isOk());
+        }
+
+        mockMvc.perform(get(DEMO).header("X-Client-Id", "bad|id"))
+                .andExpect(status().isTooManyRequests());
+    }
+
     private ResultActions performAs(String clientId) throws Exception {
         return mockMvc.perform(get(DEMO).header("X-Client-Id", clientId));
+    }
+
+    @Test
+    @DisplayName("Untrusted client ids are rejected before rate limiting")
+    void untrustedClientIdIsRejected() throws Exception {
+        mockMvc.perform(get(DEMO).header("X-Client-Id", "attacker"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+    }
+
+    @Test
+    @DisplayName("Configured API key makes a client id trusted")
+    void configuredApiKeyAllowsClient() throws Exception {
+        mockMvc.perform(get(DEMO)
+                .header("X-Client-Id", "secure-client")
+                .header("X-API-Key", "secret-key"))
+                .andExpect(status().isOk());
     }
 
     @Test

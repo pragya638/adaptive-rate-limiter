@@ -215,3 +215,134 @@ export interface SystemStatus {
   };
   adaptive: AdaptiveStatus;
 }
+
+export type GatewayDecision = "ALLOWED" | "REJECTED" | "ERROR";
+
+export interface GatewaySourceStat {
+  clientId: string;
+  applicationName: string;
+  source: string;
+  requests: number;
+  allowed: number;
+  rejected: number;
+  errors: number;
+  share: number;
+}
+
+export interface GatewayTargetStat {
+  targetId: number;
+  targetName: string | null;
+  requests: number;
+  allowed: number;
+  rejected: number;
+  errors: number;
+}
+
+export interface GatewayEndpointStat {
+  method: string;
+  path: string;
+  requests: number;
+  rejected: number;
+}
+
+export interface GatewayAnomalyEvent {
+  sequence: number;
+  timestamp: string;
+  targetId: number;
+  anomalyScore: number;
+  prediction: string;
+  currentRps: number;
+  errorRate: number;
+  action: string;
+}
+
+export interface GatewayTelemetrySnapshot {
+  totalRequests: number;
+  allowedRequests: number;
+  rejectedRequests: number;
+  errorRequests: number;
+  anomalyEvents: number;
+  currentRequestsPerSecond: number;
+  bufferedLogSize: number;
+  startedAt: string;
+  generatedAt: string;
+  sources: GatewaySourceStat[];
+  targets: GatewayTargetStat[];
+  endpoints: GatewayEndpointStat[];
+  recentAnomalies: GatewayAnomalyEvent[];
+}
+
+export interface GatewayRequestLog {
+  sequence: number;
+  timestamp: string;
+  clientId: string;
+  applicationName: string;
+  source: string;
+  targetId: number | null;
+  targetName: string | null;
+  method: string;
+  path: string;
+  status: number;
+  latencyMs: number;
+  decision: GatewayDecision;
+  anomaly: boolean;
+  anomalyScore: number | null;
+  anomalyPrediction: string | null;
+  error: string | null;
+  effectiveLimit: number | null;
+  remainingQuota: number | null;
+}
+
+export interface GatewayRequestPage {
+  items: GatewayRequestLog[];
+  page: number;
+  size: number;
+  total: number;
+}
+
+export interface GatewayAdaptiveTargetStatus {
+  targetId: number;
+  configuredLimit: number;
+  currentLimit: number;
+  pendingRequests: number;
+  currentRequestRatePerSecond: number;
+  ewmaRequestRatePerSecond: number;
+  trend: string;
+  lastDecision: string | null;
+  consecutiveNormalWindows: number;
+  consecutiveGrowthWindows: number;
+  version: number;
+  lastEvaluatedAt: string | null;
+  lastChangedAt: string | null;
+  lastDecisionAt: string | null;
+  lastWindowRequests: number;
+  windowErrorRate: number;
+  anomaly: boolean;
+  anomalyScore: number | null;
+  anomalyPrediction: string | null;
+  lastAnomalyAt: string | null;
+}
+
+export interface GatewayAdaptiveDecision {
+  targetId: number;
+  previousLimit: number;
+  newLimit: number;
+  currentRps: number;
+  ewmaRps: number;
+  trend: string;
+  timestamp: string;
+  reason: string;
+}
+
+export interface GatewayAdaptiveStatus {
+  enabled: boolean;
+  mode: string;
+  ewmaAlpha: number;
+  observationIntervalSeconds: number;
+  cooldownSeconds: number;
+  minLimit: number;
+  maxLimit: number;
+  initialLimit: number;
+  targets: GatewayAdaptiveTargetStatus[];
+  recentDecisions: GatewayAdaptiveDecision[];
+}

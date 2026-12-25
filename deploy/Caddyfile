@@ -1,0 +1,32 @@
+﻿
+
+
+# Public HTTPS reverse proxy for single-VM deployment.
+# Used with: docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile public up -d
+# Requires APP_DOMAIN in .env.
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	@actuator path /actuator /actuator/*
+	handle @actuator {
+		header Cache-Control no-store
+		respond `{"status":404,"error":"Not Found","message":"Not found."}` 404 {
+			close
+		}
+	}
+
+	reverse_proxy frontend:80 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+	}
+
+	# Basic hardening headers for the dashboard.
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+}

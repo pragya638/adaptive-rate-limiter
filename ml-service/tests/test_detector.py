@@ -205,6 +205,16 @@ def test_predictions_are_reproducible_for_a_fixed_seed() -> None:
 
     assert first_result.anomaly_score == pytest.approx(second_result.anomaly_score)
     assert first_result.is_anomaly == second_result.is_anomaly
+    assert first_result.model_version == second_result.model_version
+    assert first_result.prediction_timestamp
+
+
+def test_prediction_contains_model_version_and_timestamp(fitted_detector: AnomalyDetector) -> None:
+    result = fitted_detector.predict(NORMAL_SAMPLE)
+
+    assert result.model_version.startswith("IsolationForest:")
+    assert "rs=42" in result.model_version
+    assert result.prediction_timestamp.endswith("Z")
 
 
 def test_predict_accepts_mapping_and_model_instance(fitted_detector: AnomalyDetector) -> None:
@@ -228,6 +238,10 @@ def test_info_reports_documented_fields() -> None:
     info = detector.info()
 
     assert info["model"] == "IsolationForest"
+    assert info["model_version"].startswith("IsolationForest:")
+    assert "c=0.1" in info["model_version"]
+    assert "n=75" in info["model_version"]
+    assert "rs=5" in info["model_version"]
     assert info["contamination"] == pytest.approx(0.1)
     assert info["n_estimators"] == 75
     assert info["random_state"] == 5

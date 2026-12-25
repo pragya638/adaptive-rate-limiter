@@ -1,12 +1,11 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AppShell } from "./components/layout/AppShell";
+import { ApiActivityPage } from "./pages/ApiActivityPage";
+import { ApiServicesPage } from "./pages/ApiServicesPage";
 import { AnomaliesPage } from "./pages/AnomaliesPage";
-import { DecisionsPage } from "./pages/DecisionsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { OverviewPage } from "./pages/OverviewPage";
-import { RateLimitingPage } from "./pages/RateLimitingPage";
-import { SystemStatusPage } from "./pages/SystemStatusPage";
 import { TrafficPage } from "./pages/TrafficPage";
 
 export default function App() {
@@ -15,11 +14,15 @@ export default function App() {
       <Route element={<AppShell />}>
         <Route index element={<Navigate to="/overview" replace />} />
         <Route path="/overview" element={<OverviewPage />} />
-        <Route path="/rate-limiting" element={<RateLimitingPage />} />
-        <Route path="/traffic" element={<TrafficPage />} />
-        <Route path="/anomalies" element={<AnomaliesPage />} />
-        <Route path="/decisions" element={<DecisionsPage />} />
-        <Route path="/system-status" element={<SystemStatusPage />} />
+        <Route path="/live-traffic" element={<TrafficPage />} />
+        <Route path="/anomaly-detection" element={<AnomaliesPage />} />
+        <Route path="/api-activity" element={<ApiActivityPage />} />
+        <Route path="/api-services" element={<ApiServicesPage />} />
+        <Route path="/traffic" element={<Navigate to="/live-traffic" replace />} />
+        <Route path="/anomalies" element={<Navigate to="/anomaly-detection" replace />} />
+        <Route path="/rate-limiting" element={<Navigate to="/overview" replace />} />
+        <Route path="/decisions" element={<Navigate to="/anomaly-detection" replace />} />
+        <Route path="/system-status" element={<Navigate to="/overview" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

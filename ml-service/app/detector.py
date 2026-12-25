@@ -33,6 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 import numpy as np
@@ -167,6 +168,8 @@ class PredictionResult:
     is_anomaly: bool
     label: str
     anomaly_score: float
+    model_version: str
+    prediction_timestamp: str
 
 
 class AnomalyDetector:
@@ -359,6 +362,8 @@ class AnomalyDetector:
         # predict(): -1 => anomaly, 1 => inlier.
         raw_scores = self._model.score_samples(matrix)
         predictions = self._model.predict(matrix)
+        model_version = self.model_version
+        prediction_timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
         results: list[PredictionResult] = []
         for raw_score, prediction in zip(raw_scores, predictions):
@@ -370,6 +375,8 @@ class AnomalyDetector:
                     is_anomaly=is_anomaly,
                     label=LABEL_ANOMALY if is_anomaly else LABEL_NORMAL,
                     anomaly_score=anomaly_score,
+                    model_version=model_version,
+                    prediction_timestamp=prediction_timestamp,
                 )
             )
         return results
@@ -409,10 +416,19 @@ class AnomalyDetector:
     def observation_interval_seconds(self) -> float:
         return self._observation_interval_seconds
 
+    @property
+    def model_version(self) -> str:
+        return (
+            f"{MODEL_NAME}:c={self._contamination:.6g};n={self._n_estimators};"
+            f"rs={self._random_state};ts={self._fit_sample_count};"
+            f"w={self._observation_interval_seconds:.6g}"
+        )
+
     def info(self) -> dict[str, Any]:
         """Return non-sensitive model metadata."""
         return {
             "model": MODEL_NAME,
+            "model_version": self.model_version,
             "contamination": self._contamination,
             "n_estimators": self._n_estimators,
             "random_state": self._random_state,

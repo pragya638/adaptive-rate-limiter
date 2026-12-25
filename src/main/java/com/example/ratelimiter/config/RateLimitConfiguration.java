@@ -5,6 +5,7 @@ import java.time.Clock;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 
 import com.example.ratelimiter.adaptive.AdaptiveEngineProperties;
 import com.example.ratelimiter.adaptive.store.AdaptiveLimitStore;
@@ -17,6 +18,7 @@ import com.example.ratelimiter.ratelimit.store.CounterStore;
 public class RateLimitConfiguration {
 
     @Bean
+    @Primary
     public Clock clock() {
         return Clock.systemUTC();
     }

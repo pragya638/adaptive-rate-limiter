@@ -118,13 +118,13 @@ def test_detection_latency_uses_first_true_positive() -> None:
         {
             "available": True,
             "predicted_anomaly": False,
-            "evaluation_elapsed_seconds": 4.5,
+            "evaluation_elapsed_seconds": 30.5,
             "ground_truth": "anomaly",
         },
         {
             "available": True,
             "predicted_anomaly": True,
-            "evaluation_elapsed_seconds": 5.5,
+            "evaluation_elapsed_seconds": 31.5,
             "ground_truth": "anomaly",
         },
     ]
@@ -134,16 +134,16 @@ def test_detection_latency_uses_first_true_positive() -> None:
 def test_adaptation_latency_for_decrease_and_recovery() -> None:
     error_scenario = build_scenarios()["error_heavy"]
     status_rows = [
-        {"sampled_elapsed_seconds": 3.0, "current_limit": 5},
-        {"sampled_elapsed_seconds": 4.5, "current_limit": 4},
+        {"sampled_elapsed_seconds": 29.0, "current_limit": 5},
+        {"sampled_elapsed_seconds": 30.5, "current_limit": 4},
     ]
     assert adaptation_latency(status_rows, error_scenario) == pytest.approx(0.5)
 
     recovery_scenario = build_scenarios()["recovery"]
     recovery_rows = [
-        {"sampled_elapsed_seconds": 5.0, "current_limit": 3},
-        {"sampled_elapsed_seconds": 6.0, "current_limit": 2},
-        {"sampled_elapsed_seconds": 7.0, "current_limit": 3},
+        {"sampled_elapsed_seconds": 29.0, "current_limit": 3},
+        {"sampled_elapsed_seconds": 30.0, "current_limit": 2},
+        {"sampled_elapsed_seconds": 31.0, "current_limit": 3},
     ]
     assert adaptation_latency(recovery_rows, recovery_scenario) == pytest.approx(1.0)
 
@@ -159,16 +159,16 @@ def test_evaluation_rows_deduplicate_and_skip_pre_experiment() -> None:
             "anomaly_is_anomaly": False,
         },
         {
-            "sampled_elapsed_seconds": 5.0,
-            "last_evaluation_at": "2026-01-01T00:00:05Z",
-            "last_evaluation_elapsed_seconds": 5.0,
+            "sampled_elapsed_seconds": 35.0,
+            "last_evaluation_at": "2026-01-01T00:00:35Z",
+            "last_evaluation_elapsed_seconds": 35.0,
             "anomaly_available": True,
             "anomaly_is_anomaly": True,
         },
         {
-            "sampled_elapsed_seconds": 5.1,
-            "last_evaluation_at": "2026-01-01T00:00:05Z",
-            "last_evaluation_elapsed_seconds": 5.0,
+            "sampled_elapsed_seconds": 35.1,
+            "last_evaluation_at": "2026-01-01T00:00:35Z",
+            "last_evaluation_elapsed_seconds": 35.0,
             "anomaly_available": True,
             "anomaly_is_anomaly": True,
         },

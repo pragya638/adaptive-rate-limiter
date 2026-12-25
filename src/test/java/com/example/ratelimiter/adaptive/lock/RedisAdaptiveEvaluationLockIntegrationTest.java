@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,7 +27,12 @@ class RedisAdaptiveEvaluationLockIntegrationTest {
             return;
         }
         properties = new RedisRateLimitProperties();
-        properties.setKeyPrefix("rl-test-lock");
+        properties.setKeyPrefix(server.keyPrefix("rl-test-lock"));
+    }
+
+    @AfterEach
+    void clearFence() {
+        FencingContext.clear();
     }
 
     @AfterAll
@@ -39,7 +45,7 @@ class RedisAdaptiveEvaluationLockIntegrationTest {
     @BeforeEach
     void flushRedis() {
         Assumptions.assumeTrue(server != null, RedisTestServer.UNAVAILABLE_REASON);
-        server.flush();
+        server.cleanNamespace();
     }
 
     @Test
@@ -79,6 +85,33 @@ class RedisAdaptiveEvaluationLockIntegrationTest {
         first.release();
 
         assertThat(server.template().hasKey(first.lockKey())).isTrue();
+    }
+
+    @Test
+    void fenceIncreasesForEachSuccessfulAcquisition() {
+        RedisAdaptiveEvaluationLock first = lock(5);
+        RedisAdaptiveEvaluationLock second = lock(5);
+
+        assertThat(first.tryAcquire()).isTrue();
+        long firstFence = first.fence();
+        first.release();
+
+        assertThat(second.tryAcquire()).isTrue();
+        assertThat(second.fence()).isGreaterThan(firstFence);
+        second.release();
+    }
+
+    @Test
+    void renewalKeepsOwnedLeaseValid() throws InterruptedException {
+        RedisAdaptiveEvaluationLock lock = lock(2);
+
+        assertThat(lock.tryAcquire()).isTrue();
+        Thread.sleep(1_200);
+        assertThat(lock.renew()).isTrue();
+        Thread.sleep(1_200);
+
+        assertThat(lock.isValid()).isTrue();
+        lock.release();
     }
 
     private static RedisAdaptiveEvaluationLock lock(long ttlSeconds) {

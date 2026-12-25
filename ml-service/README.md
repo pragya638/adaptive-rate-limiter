@@ -162,7 +162,7 @@ Windows PowerShell:
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-With the venv active: `python -m pytest`. Current result: 76 tests pass with
+With the venv active: `python -m pytest`. Current result: 83 tests pass with
 one dependency deprecation warning.
 
 ## 7. Example `curl` commands (all endpoints)
@@ -292,9 +292,12 @@ No labelled real dataset was available, so `detector.py` generates a
 **deterministic synthetic** "normal traffic" dataset using
 `numpy.random.default_rng(random_state)`:
 
-- `request_rate` ~ log-normal around 20 req/s (`sigma = 0.4`) — always positive
+- `request_rate` ~ log-normal around 20 req/s (`sigma = 0.4`) — always positive,
+  plus a documented fraction of idle/low-traffic windows
 - `error_rate` ~ `Beta(2, 50)` (low, within `[0, 1]`)
-- `burst_ratio` → absolute value of `Normal(1.0, 0.15)` (centred on no burst)
+- `burst_ratio` → `request_rate / baseline_rate`, where `baseline_rate` is an
+  independent log-normal around 20 req/s (`sigma = 0.4`); windows with zero
+  traffic get `0.0`
 - `request_count` → Poisson samples consistent with the rate over the configured
   observation window (default 30 seconds, override with
   `ML_OBSERVATION_INTERVAL_SECONDS`)
@@ -316,6 +319,19 @@ interval always produce identical data and identical model scores.
   truth. Adjust `ML_CONTAMINATION` per deployment.
 - No feature scaling is applied (tree-based models do not require it), but feature
   ranges must remain stable between training and serving.
+- **Known limitation — low absolute rates and `burst_ratio`.** Training draws the
+  `burst_ratio` baseline independently from a ~20 req/s log-normal (p95 of normal
+  `burst_ratio` ≈ 2.19; only ~1.5% > 3), while the Java backend computes the
+  inference baseline as an EWMA of the *same* traffic stream. After a quiet
+  period that EWMA decays toward ~0.02–0.05 req/s, so 2–4 requests in a 30s
+  window can produce `burst_ratio` ≈ 1.8–3.6 and a false anomaly verdict
+  (score ≈ 0.58–0.65 > threshold ≈ 0.575) even though absolute traffic is minimal.
+  The frozen model and `evaluation/profile-freeze.json` are intentionally left
+  unchanged; `tests/test_low_rate_behavior.py` reproduces this behaviour for
+  normal, low-rate, burst, error-heavy, and recovery traffic. A future fix would
+  need a jointly documented train/serve baseline definition (e.g. sequential EWMA
+  in both paths or an absolute-rate guard), which changes the published feature
+  contract and is out of scope here.
 
 ## 12. Integration with the Spring Boot backend
 

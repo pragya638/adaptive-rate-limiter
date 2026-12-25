@@ -2,6 +2,9 @@ import type {
   AdaptiveStatus,
   DashboardHistory,
   DemoResponse,
+  GatewayAdaptiveStatus,
+  GatewayRequestPage,
+  GatewayTelemetrySnapshot,
   HealthStatus,
   MlHealth,
   SystemStatus,
@@ -10,6 +13,7 @@ import type {
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 const ML_HEALTH_URL = import.meta.env.VITE_ML_HEALTH_URL || "/ml/health";
+const API_KEY_HEADER = import.meta.env.VITE_API_KEY_HEADER || "X-API-Key";
 const REQUEST_TIMEOUT_MS = 8_000;
 
 export class ApiError extends Error {
@@ -93,6 +97,7 @@ function readHeader(response: Response, name: string): string | null {
 
 async function requestDemo(
   clientId: string,
+  apiKey: string,
   signal?: AbortSignal,
   timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<DemoResponse> {
@@ -103,15 +108,20 @@ async function requestDemo(
   const forwardAbort = () => controller.abort();
   signal?.addEventListener("abort", forwardAbort, { once: true });
 
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "X-Client-Id": clientId,
+  };
+  if (apiKey) {
+    headers[API_KEY_HEADER] = apiKey;
+  }
+
   const startedAt = performance.now();
 
   try {
     const response = await fetch(url, {
       method: "GET",
-      headers: {
-        Accept: "application/json",
-        "X-Client-Id": clientId,
-      },
+      headers,
       cache: "no-store",
       signal: controller.signal,
     });
@@ -153,8 +163,17 @@ export const api = {
     requestJson<SystemStatus>(`${API_BASE}/api/system-status`, signal),
   history: (signal?: AbortSignal) =>
     requestJson<DashboardHistory>(`${API_BASE}/api/history`, signal),
+  gatewayTelemetry: (signal?: AbortSignal) =>
+    requestJson<GatewayTelemetrySnapshot>(`${API_BASE}/api/gateway/telemetry`, signal),
+  gatewayRequests: (page: number, size: number, signal?: AbortSignal) =>
+    requestJson<GatewayRequestPage>(
+      `${API_BASE}/api/gateway/requests?page=${page}&size=${size}`,
+      signal,
+    ),
+  gatewayAdaptiveStatus: (signal?: AbortSignal) =>
+    requestJson<GatewayAdaptiveStatus>(`${API_BASE}/api/gateway/adaptive`, signal),
   mlHealth: (signal?: AbortSignal) =>
     requestJson<MlHealth>(ML_HEALTH_URL, signal, 5_000),
-  demoRequest: (clientId: string, signal?: AbortSignal) =>
-    requestDemo(clientId, signal),
+  demoRequest: (clientId: string, apiKey = "", signal?: AbortSignal) =>
+    requestDemo(clientId, apiKey, signal),
 };

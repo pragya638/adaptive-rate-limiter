@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -48,6 +49,17 @@ class RedisCounterStoreTest {
     }
 
     @Test
+    void unsafeClientKeysAreHashedBeforeBeingUsedInRedisKeys() {
+        RedisCounterStore store = new RedisCounterStore(redisTemplate, properties, fallback);
+
+        String key = store.redisKey("bad|id\n", 1_000);
+
+        assertThat(key).startsWith("test:fw:1000:h-");
+        assertThat(key).doesNotContain("bad");
+        assertThat(key).hasSizeLessThan("test:fw:1000:".length() + 70);
+    }
+
+    @Test
     void failOpenUsesLocalFallbackAndMarksResultDegraded() {
         when(redisTemplate.execute(any(), anyList(), any()))
                 .thenThrow(new RedisConnectionFailureException("down"));
@@ -60,6 +72,27 @@ class RedisCounterStoreTest {
         assertThat(second.count()).isEqualTo(2);
         assertThat(first.degraded()).isTrue();
         assertThat(second.degraded()).isTrue();
+        assertThat(store.isDegraded()).isTrue();
+        assertThat(store.getLastFailureAt()).isNotNull();
+        assertThat(store.getLastFailureDetail()).isEqualTo("RedisConnectionFailureException");
+    }
+
+    @Test
+    void failureIsClearedAfterRedisRecovers() {
+        when(redisTemplate.execute(any(), anyList(), any()))
+                .thenThrow(new RedisConnectionFailureException("down"))
+                .thenReturn(7L);
+        RedisCounterStore store = new RedisCounterStore(redisTemplate, properties, fallback);
+
+        CounterIncrement failed = store.increment("client", 1_000, 500);
+        CounterIncrement recovered = store.increment("client", 1_000, 500);
+
+        assertThat(failed.degraded()).isTrue();
+        assertThat(recovered.count()).isEqualTo(7L);
+        assertThat(recovered.degraded()).isFalse();
+        assertThat(store.isDegraded()).isFalse();
+        assertThat(store.getLastSuccessAt()).isNotNull();
+        assertThat(store.getLastFailureAt()).isNotNull();
     }
 
     @Test
@@ -73,6 +106,8 @@ class RedisCounterStoreTest {
 
         assertThat(result.count()).isEqualTo(Long.MAX_VALUE);
         assertThat(result.degraded()).isTrue();
+        assertThat(result.failClosed()).isTrue();
+        assertThat(store.isDegraded()).isTrue();
     }
 
     @Test
@@ -81,6 +116,8 @@ class RedisCounterStoreTest {
         RedisCounterStore store = new RedisCounterStore(redisTemplate, properties, fallback);
 
         assertThat(store.ping()).isTrue();
+        assertThat(store.pingIfStale()).isTrue();
+        verify(redisTemplate, times(1)).execute(any(RedisCallback.class));
     }
 
     @Test
@@ -90,6 +127,7 @@ class RedisCounterStoreTest {
         RedisCounterStore store = new RedisCounterStore(redisTemplate, properties, fallback);
 
         assertThat(store.ping()).isFalse();
+        assertThat(store.isDegraded()).isTrue();
     }
 
     @Test

@@ -1,0 +1,17 @@
+{
+  "name": "adaptive-rate-limiter-traffic-clients",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent demo load clients for the adaptive rate limiter gateway.",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "ecommerce": "node ecommerce.js",
+    "banking": "node banking.js",
+    "analytics": "node analytics.js",
+    "orchestrate": "node orchestrate.js",
+    "test": "node --test external-traffic-client.test.mjs"
+  }
+}
