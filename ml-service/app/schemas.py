@@ -85,6 +85,14 @@ class DetectResponse(BaseModel):
     model: Literal["IsolationForest"] = Field(
         default="IsolationForest", description="Model that produced the prediction."
     )
+    model_version: str = Field(
+        ...,
+        description="Deterministic model identifier/version for this fitted model configuration.",
+    )
+    prediction_timestamp: str = Field(
+        ...,
+        description="UTC timestamp when the prediction was produced (ISO-8601).",
+    )
 
 
 class HealthResponse(BaseModel):
@@ -100,6 +108,7 @@ class ModelInfoResponse(BaseModel):
     """Non-sensitive model metadata for debugging and integration checks."""
 
     model: str
+    model_version: str
     contamination: float
     n_estimators: int
     random_state: int

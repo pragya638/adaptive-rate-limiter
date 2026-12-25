@@ -133,6 +133,8 @@ def detect(features: TrafficFeatures) -> DetectResponse:
         prediction=result.label,  # type: ignore[arg-type]
         anomaly_score=result.anomaly_score,
         model=MODEL_NAME,  # type: ignore[arg-type]
+        model_version=result.model_version,
+        prediction_timestamp=result.prediction_timestamp,
     )
 
 
