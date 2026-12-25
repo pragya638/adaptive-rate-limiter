@@ -26,9 +26,9 @@ def test_static_backend_args_use_static_mode() -> None:
     assert "java" == args[0]
     assert "--server.port=18081" in args
     assert "--adaptive.enabled=false" in args
-    assert "--rate-limit.max-requests=5" in args
-    assert "--rate-limit.window=2s" in args
-    assert "--monitoring.observation-interval=2s" in args
+    assert "--rate-limit.max-requests=20" in args
+    assert "--rate-limit.window=30s" in args
+    assert "--monitoring.observation-interval=30s" in args
     assert all("adaptive-rate-limiter.initial-limit" not in item for item in args)
 
 
@@ -36,9 +36,9 @@ def test_adaptive_backend_args_use_live_ml_and_engine_bounds() -> None:
     args = build_backend_args(Path("app.jar"), 18081, "adaptive", "http://127.0.0.1:18000")
     assert "--adaptive.enabled=true" in args
     assert "--ml-service.base-url=http://127.0.0.1:18000" in args
-    assert "--adaptive-rate-limiter.initial-limit=5" in args
+    assert "--adaptive-rate-limiter.initial-limit=20" in args
     assert "--adaptive-rate-limiter.min-limit=1" in args
-    assert "--adaptive-rate-limiter.max-limit=50" in args
+    assert "--adaptive-rate-limiter.max-limit=100" in args
     assert "--adaptive-rate-limiter.anomaly-confirmation-windows=1" in args
     assert "--adaptive.cooldown-seconds=0" in args
 
@@ -50,7 +50,7 @@ def test_both_configurations_share_base_rate_limit_values() -> None:
         flag = f"--{key}={value}"
         assert flag in static
         assert flag in adaptive
-    assert ADAPTIVE_PROPERTIES["adaptive-rate-limiter.initial-limit"] == "5"
+    assert ADAPTIVE_PROPERTIES["adaptive-rate-limiter.initial-limit"] == "20"
 
 
 def test_seed_for_repetition_is_deterministic_and_distinct() -> None:

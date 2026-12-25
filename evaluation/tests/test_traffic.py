@@ -20,10 +20,10 @@ def test_scenario_names_and_durations() -> None:
         "error_heavy",
         "recovery",
     ]
-    assert scenarios["normal"].total_duration_seconds == 10.0
-    assert scenarios["legitimate_burst"].total_duration_seconds == 12.0
-    assert scenarios["error_heavy"].total_duration_seconds == 14.0
-    assert scenarios["recovery"].total_duration_seconds == 18.0
+    assert scenarios["normal"].total_duration_seconds == 30.0
+    assert scenarios["legitimate_burst"].total_duration_seconds == 90.0
+    assert scenarios["error_heavy"].total_duration_seconds == 90.0
+    assert scenarios["recovery"].total_duration_seconds == 90.0
 
 
 def test_trace_generation_is_deterministic() -> None:
@@ -44,10 +44,10 @@ def test_different_seeds_produce_different_offsets() -> None:
 def test_trace_counts_and_labels() -> None:
     scenarios = build_scenarios()
     expected = {
-        "normal": 20,
-        "legitimate_burst": 48,
-        "error_heavy": 34,
-        "recovery": 42,
+        "normal": 600,
+        "legitimate_burst": 3000,
+        "error_heavy": 2100,
+        "recovery": 2100,
     }
     for name, scenario in scenarios.items():
         trace = generate_trace(scenario)
@@ -82,8 +82,8 @@ def test_burst_is_labelled_as_legitimate_normal_traffic() -> None:
 def test_ground_truth_lookup() -> None:
     scenario = build_scenarios()["recovery"]
     assert scenario.ground_truth_at(0.0) == "anomaly"
-    assert scenario.ground_truth_at(5.99) == "anomaly"
-    assert scenario.ground_truth_at(6.0) == "normal"
+    assert scenario.ground_truth_at(29.99) == "anomaly"
+    assert scenario.ground_truth_at(30.0) == "normal"
     assert scenario.ground_truth_at(100.0) == "normal"
 
 

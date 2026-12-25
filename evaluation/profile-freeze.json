@@ -1,0 +1,23 @@
+{
+  "git_commit": "3cd6a7f3b04062cbb01246081d0a48f9785e19ab",
+  "observation_interval_seconds": 30.0,
+  "trace_seed": 2026,
+  "static_limit": 20,
+  "adaptive_initial_limit": 20,
+  "model": {
+    "model": "IsolationForest",
+    "contamination": 0.05,
+    "n_estimators": 200,
+    "random_state": 42,
+    "training_samples": 2000,
+    "normal_rate_mean": 20.0,
+    "normal_rate_sigma": 0.4,
+    "observation_interval_seconds": 30.0
+  },
+  "scenario_hashes": {
+    "normal": "87327b2d1449fe34bad1927b49e36933176a31048e59820b3389556cefb9bc12",
+    "legitimate_burst": "4d2aedb496b439f293d92ab4a65f1d46c36c293cc5b369352cfa6842316ac7a2",
+    "error_heavy": "89bf6a13c9cb0155780d57eea6f81e129cd2d6e5521c5b0232883609ae7b71f0",
+    "recovery": "74172d04ef8d11bf8c5be42b1ce50634b3a681b5c2514869dd346253cac83100"
+  }
+}
