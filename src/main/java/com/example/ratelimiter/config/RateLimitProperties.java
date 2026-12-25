@@ -8,6 +8,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
 /**
@@ -48,7 +49,12 @@ public class RateLimitProperties {
     private List<String> excludePaths = new ArrayList<>(List.of("/api/health"));
 
     /** Header used to identify a client; falls back to the caller's IP address. */
+    @NotBlank
     private String clientIdHeader = "X-Client-Id";
+
+    /** Maximum number of distinct client keys kept by the in-memory store. */
+    @Min(1)
+    private int maxTrackedClients = 100_000;
 
     public boolean isEnabled() {
         return enabled;
@@ -104,5 +110,13 @@ public class RateLimitProperties {
 
     public void setClientIdHeader(String clientIdHeader) {
         this.clientIdHeader = clientIdHeader;
+    }
+
+    public int getMaxTrackedClients() {
+        return maxTrackedClients;
+    }
+
+    public void setMaxTrackedClients(int maxTrackedClients) {
+        this.maxTrackedClients = maxTrackedClients;
     }
 }

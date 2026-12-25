@@ -11,4 +11,19 @@ public interface AdaptiveEvaluationLock {
 
     /** Release the lock if this instance still owns it. */
     void release();
+
+    /** Extend the lease while this instance is still the owner. */
+    default boolean renew() {
+        return true;
+    }
+
+    /** Monotonic fencing token assigned at acquisition; 0 when unused. */
+    default long fence() {
+        return 0L;
+    }
+
+    /** Whether this instance still owns the lease. */
+    default boolean isValid() {
+        return true;
+    }
 }

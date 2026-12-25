@@ -1,0 +1,7 @@
+test-fault-injection:
+  enabled: true
+
+logging:
+  level:
+    com.example.ratelimiter.testonly: INFO
+    com.example.ratelimiter.adaptive.integration.AdaptiveEvaluationScheduler: DEBUG

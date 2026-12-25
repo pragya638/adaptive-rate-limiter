@@ -40,7 +40,21 @@ public record DashboardHistoryDto(
             Boolean isAnomaly,
             Double anomalyScore,
             String prediction,
-            String model) {
+            String model,
+            String modelVersion,
+            Instant predictionTimestamp,
+            String status,
+            String unavailableReason,
+            Double inputRequestRate,
+            Double inputErrorRate,
+            Double inputBurstRatio,
+            Long inputRequestCount) {
+        public AnomalyRecord(long windowSequence, Instant evaluatedAt, boolean available, Boolean isAnomaly,
+                Double anomalyScore, String prediction, String model) {
+            this(windowSequence, evaluatedAt, available, isAnomaly, anomalyScore, prediction, model,
+                    null, null, available ? "AVAILABLE" : "UNAVAILABLE",
+                    available ? null : "ML assessment unavailable", null, null, null, null);
+        }
     }
 
     public record DecisionRecord(

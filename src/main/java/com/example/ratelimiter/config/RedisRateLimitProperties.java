@@ -22,9 +22,10 @@ public class RedisRateLimitProperties {
 
     public enum FailureMode {
         /**
-         * Continue serving requests using the local in-memory fallback when
-         * Redis is unavailable. Distributed limits are not guaranteed while
-         * degraded.
+         * Continue serving requests when Redis is unavailable. Counter stores
+         * use their bounded local fallback; target quotas allow with an
+         * explicit degraded decision and no local fallback. Distributed limits
+         * are not guaranteed while degraded.
          */
         OPEN,
         /**
@@ -52,6 +53,22 @@ public class RedisRateLimitProperties {
     /** Minimum interval between repeated Redis failure log messages. */
     @Min(1)
     private long failureLogIntervalSeconds = 30;
+
+    /**
+     * Size of a locally reserved sequence block. Each instance reserves a
+     * disjoint block from Redis and persists it locally, so a Redis outage can
+     * never make two instances issue the same sequence.
+     */
+    @Min(1)
+    private int sequenceBlockSize = 1024;
+
+    /**
+     * File in which an instance persists its reserved sequence block and
+     * allocation cursor. Set a unique, durable path per application instance.
+     * When unset, a unique temporary file is used, so an instance restarting
+     * during an outage fails closed instead of reusing unsafe sequences.
+     */
+    private String sequenceStatePath;
 
     public String getKeyPrefix() {
         return keyPrefix;
@@ -83,5 +100,21 @@ public class RedisRateLimitProperties {
 
     public void setFailureLogIntervalSeconds(long failureLogIntervalSeconds) {
         this.failureLogIntervalSeconds = failureLogIntervalSeconds;
+    }
+
+    public int getSequenceBlockSize() {
+        return sequenceBlockSize;
+    }
+
+    public void setSequenceBlockSize(int sequenceBlockSize) {
+        this.sequenceBlockSize = sequenceBlockSize;
+    }
+
+    public String getSequenceStatePath() {
+        return sequenceStatePath;
+    }
+
+    public void setSequenceStatePath(String sequenceStatePath) {
+        this.sequenceStatePath = sequenceStatePath;
     }
 }

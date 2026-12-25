@@ -7,12 +7,12 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 
 /**
- * Configuration for the bounded, in-memory dashboard history.
+ * Configuration for the bounded dashboard history.
  *
  * <p>The limit applies independently to traffic windows, anomaly assessments,
- * adaptive decisions, and limit observations. History is intentionally
- * memory-only: it survives browser reloads while the backend is running, but it
- * does not survive a backend restart.
+ * adaptive decisions, and limit observations. The production store persists
+ * these series in the shared relational database so they survive restarts;
+ * focused unit tests use the in-memory implementation.
  */
 @Validated
 @ConfigurationProperties(prefix = "dashboard-history")

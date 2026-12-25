@@ -1,9 +1,12 @@
 package com.example.ratelimiter.ratelimit.store;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,6 +15,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 import com.example.ratelimiter.config.RedisRateLimitProperties;
+import com.example.ratelimiter.ratelimit.ClientKey;
 
 /**
  * Redis-backed fixed-window counter store.
@@ -37,6 +41,11 @@ public class RedisCounterStore implements CounterStore {
     private final RedisRateLimitProperties properties;
     private final CounterStore fallback;
     private final AtomicLong lastFailureLogAt = new AtomicLong();
+    private final AtomicLong lastHealthCheckAt = new AtomicLong();
+    private final AtomicBoolean degraded = new AtomicBoolean(false);
+    private final AtomicLong lastSuccessAt = new AtomicLong();
+    private final AtomicLong lastFailureAt = new AtomicLong();
+    private final AtomicReference<String> lastFailureDetail = new AtomicReference<>();
 
     public RedisCounterStore(StringRedisTemplate redisTemplate, RedisRateLimitProperties properties) {
         this(redisTemplate, properties, new InMemoryCounterStore());
@@ -64,14 +73,15 @@ public class RedisCounterStore implements CounterStore {
             if (count == null) {
                 throw new IllegalStateException("Redis returned no counter value");
             }
-            return new CounterIncrement(count, false);
+            recordSuccess();
+            return new CounterIncrement(count, false, false);
         } catch (RuntimeException ex) {
-            logFailure(ex);
+            recordFailure(ex);
             CounterIncrement fallbackResult = fallback.increment(clientKey, windowStartEpochMillis, windowMillis);
             if (properties.getFailureMode() == RedisRateLimitProperties.FailureMode.CLOSED) {
-                return new CounterIncrement(Long.MAX_VALUE, true);
+                return new CounterIncrement(Long.MAX_VALUE, true, true);
             }
-            return new CounterIncrement(fallbackResult.count(), true);
+            return new CounterIncrement(fallbackResult.count(), true, false);
         }
     }
 
@@ -82,25 +92,65 @@ public class RedisCounterStore implements CounterStore {
             if (keys != null && !keys.isEmpty()) {
                 redisTemplate.delete(keys);
             }
+            recordSuccess();
         } catch (RuntimeException ex) {
-            logFailure(ex);
+            recordFailure(ex);
         } finally {
             fallback.reset();
         }
     }
 
     public boolean ping() {
+        lastHealthCheckAt.set(System.currentTimeMillis());
+        return pingInternal();
+    }
+
+    public boolean pingIfStale() {
+        long now = System.currentTimeMillis();
+        long intervalMillis = Math.max(1, properties.getFailureLogIntervalSeconds()) * 1000L;
+        long previous = lastHealthCheckAt.get();
+        if (now - previous >= intervalMillis && lastHealthCheckAt.compareAndSet(previous, now)) {
+            return pingInternal();
+        }
+        return !degraded.get();
+    }
+
+    private boolean pingInternal() {
         try {
             String response = redisTemplate.execute((RedisCallback<String>) connection -> connection.ping());
-            return "PONG".equalsIgnoreCase(response);
+            boolean available = "PONG".equalsIgnoreCase(response);
+            if (available) {
+                recordSuccess();
+            } else {
+                recordFailure(new IllegalStateException("Redis PING returned an unexpected response"));
+            }
+            return available;
         } catch (RuntimeException ex) {
-            logFailure(ex);
+            recordFailure(ex);
             return false;
         }
     }
 
+    public boolean isDegraded() {
+        return degraded.get();
+    }
+
+    public Instant getLastSuccessAt() {
+        long value = lastSuccessAt.get();
+        return value == 0L ? null : Instant.ofEpochMilli(value);
+    }
+
+    public Instant getLastFailureAt() {
+        long value = lastFailureAt.get();
+        return value == 0L ? null : Instant.ofEpochMilli(value);
+    }
+
+    public String getLastFailureDetail() {
+        return lastFailureDetail.get();
+    }
+
     String redisKey(String clientKey, long windowStartEpochMillis) {
-        return properties.getKeyPrefix() + ":fw:" + windowStartEpochMillis + ":" + clientKey;
+        return properties.getKeyPrefix() + ":fw:" + windowStartEpochMillis + ":" + ClientKey.forStorage(clientKey);
     }
 
     private long ttlMillis(long windowMillis) {
@@ -111,9 +161,21 @@ public class RedisCounterStore implements CounterStore {
         return Math.max(1, windowMillis + grace);
     }
 
-    private void logFailure(RuntimeException ex) {
+    private void recordSuccess() {
+        degraded.set(false);
+        lastSuccessAt.set(System.currentTimeMillis());
+    }
+
+    private void recordFailure(RuntimeException ex) {
         long now = System.currentTimeMillis();
-        long intervalMillis = Math.max(1, properties.getFailureLogIntervalSeconds()) * 1000;
+        degraded.set(true);
+        lastFailureAt.set(now);
+        lastFailureDetail.set(ex.getClass().getSimpleName());
+        logFailure(ex, now);
+    }
+
+    private void logFailure(RuntimeException ex, long now) {
+        long intervalMillis = Math.max(1, properties.getFailureLogIntervalSeconds()) * 1000L;
         long previous = lastFailureLogAt.get();
         if (now - previous >= intervalMillis && lastFailureLogAt.compareAndSet(previous, now)) {
             log.warn("Redis rate-limit store unavailable; using '{}' fallback: {}",

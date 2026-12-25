@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.example.ratelimiter.adaptive.AdaptiveStatusDto;
@@ -14,11 +15,15 @@ import com.example.ratelimiter.adaptive.MlServiceProperties;
 import com.example.ratelimiter.adaptive.client.AnomalyServiceClient;
 import com.example.ratelimiter.adaptive.client.MlHealthDto;
 import com.example.ratelimiter.adaptive.client.MlModelInfoDto;
+import com.example.ratelimiter.adaptive.integration.MlOnlyEvaluationScheduler;
 import com.example.ratelimiter.config.RateLimitProperties;
 import com.example.ratelimiter.config.RedisRateLimitProperties;
+import com.example.ratelimiter.gateway.adaptive.GatewayAdaptiveProperties;
 import com.example.ratelimiter.monitoring.CompletedWindowStore;
 import com.example.ratelimiter.monitoring.MonitoringProperties;
 import com.example.ratelimiter.monitoring.MonitoringService;
+import com.example.ratelimiter.monitoring.RedisCompletedWindowStore;
+import com.example.ratelimiter.adaptive.store.AdaptiveStatusOutboxStore;
 import com.example.ratelimiter.ratelimit.store.CounterStore;
 import com.example.ratelimiter.ratelimit.store.RedisCounterStore;
 
@@ -40,6 +45,9 @@ public class SystemStatusService {
     private final AnomalyServiceClient anomalyServiceClient;
     private final MlEvaluationTracker mlEvaluationTracker;
     private final AdaptiveStatusService adaptiveStatusService;
+    private final ObjectProvider<GatewayAdaptiveProperties> gatewayAdaptivePropertiesProvider;
+    private final ObjectProvider<MlOnlyEvaluationScheduler> mlOnlyEvaluationSchedulerProvider;
+    private final ObjectProvider<AdaptiveStatusOutboxStore> outboxStoreProvider;
 
     public SystemStatusService(RateLimitProperties rateLimitProperties,
             RedisRateLimitProperties redisRateLimitProperties,
@@ -51,6 +59,43 @@ public class SystemStatusService {
             AnomalyServiceClient anomalyServiceClient,
             MlEvaluationTracker mlEvaluationTracker,
             AdaptiveStatusService adaptiveStatusService) {
+        this(rateLimitProperties, redisRateLimitProperties, monitoringProperties, monitoringService,
+                completedWindowStore, counterStoreProvider, mlServiceProperties, anomalyServiceClient,
+                mlEvaluationTracker, adaptiveStatusService, null, null, null);
+    }
+
+    public SystemStatusService(RateLimitProperties rateLimitProperties,
+            RedisRateLimitProperties redisRateLimitProperties,
+            MonitoringProperties monitoringProperties,
+            MonitoringService monitoringService,
+            CompletedWindowStore completedWindowStore,
+            ObjectProvider<CounterStore> counterStoreProvider,
+            MlServiceProperties mlServiceProperties,
+            AnomalyServiceClient anomalyServiceClient,
+            MlEvaluationTracker mlEvaluationTracker,
+            AdaptiveStatusService adaptiveStatusService,
+            ObjectProvider<GatewayAdaptiveProperties> gatewayAdaptivePropertiesProvider,
+            ObjectProvider<MlOnlyEvaluationScheduler> mlOnlyEvaluationSchedulerProvider) {
+        this(rateLimitProperties, redisRateLimitProperties, monitoringProperties, monitoringService,
+                completedWindowStore, counterStoreProvider, mlServiceProperties, anomalyServiceClient,
+                mlEvaluationTracker, adaptiveStatusService, gatewayAdaptivePropertiesProvider,
+                mlOnlyEvaluationSchedulerProvider, null);
+    }
+
+    @Autowired
+    public SystemStatusService(RateLimitProperties rateLimitProperties,
+            RedisRateLimitProperties redisRateLimitProperties,
+            MonitoringProperties monitoringProperties,
+            MonitoringService monitoringService,
+            CompletedWindowStore completedWindowStore,
+            ObjectProvider<CounterStore> counterStoreProvider,
+            MlServiceProperties mlServiceProperties,
+            AnomalyServiceClient anomalyServiceClient,
+            MlEvaluationTracker mlEvaluationTracker,
+            AdaptiveStatusService adaptiveStatusService,
+            ObjectProvider<GatewayAdaptiveProperties> gatewayAdaptivePropertiesProvider,
+            ObjectProvider<MlOnlyEvaluationScheduler> mlOnlyEvaluationSchedulerProvider,
+            ObjectProvider<AdaptiveStatusOutboxStore> outboxStoreProvider) {
         this.rateLimitProperties = rateLimitProperties;
         this.redisRateLimitProperties = redisRateLimitProperties;
         this.monitoringProperties = monitoringProperties;
@@ -61,18 +106,25 @@ public class SystemStatusService {
         this.anomalyServiceClient = anomalyServiceClient;
         this.mlEvaluationTracker = mlEvaluationTracker;
         this.adaptiveStatusService = adaptiveStatusService;
+        this.gatewayAdaptivePropertiesProvider = gatewayAdaptivePropertiesProvider;
+        this.mlOnlyEvaluationSchedulerProvider = mlOnlyEvaluationSchedulerProvider;
+        this.outboxStoreProvider = outboxStoreProvider;
     }
 
     public SystemStatusDto snapshot() {
         AdaptiveStatusDto adaptive = adaptiveStatusService.snapshot();
+        SystemStatusDto.StoreStatus store = storeStatus();
+        SystemStatusDto.MonitoringStatus monitoring = monitoringStatus(adaptive);
+        SystemStatusDto.MlStatus ml = mlStatus();
         return new SystemStatusDto(
                 Instant.now(),
                 new SystemStatusDto.BackendStatus("UP", SERVICE_NAME),
                 rateLimiterStatus(adaptive),
-                storeStatus(),
-                monitoringStatus(adaptive),
-                mlStatus(),
-                adaptive);
+                store,
+                monitoring,
+                ml,
+                adaptive,
+                modeStatus(adaptive, ml));
     }
 
     private SystemStatusDto.RateLimiterStatus rateLimiterStatus(AdaptiveStatusDto adaptive) {
@@ -97,34 +149,94 @@ public class SystemStatusService {
                 : null;
         if (store == null) {
             return new SystemStatusDto.StoreStatus(configuredType.name(), false, false, "unknown",
-                    "No counter store bean is available.", fallbackMode);
+                    "No counter store bean is available.", fallbackMode, true, null, null, null);
         }
         if (configuredType == RateLimitProperties.StoreType.MEMORY) {
             return new SystemStatusDto.StoreStatus("MEMORY", true, true, "ready",
-                    "In-process counter store; no external dependency.", null);
+                    "In-process counter store; no external dependency.", null, false, null, null, null);
         }
         if (store instanceof RedisCounterStore redisStore) {
-            boolean available = redisStore.ping();
+            boolean available = redisStore.pingIfStale();
+            boolean degraded = !available || redisStore.isDegraded();
+            String detail = available
+                    ? "Redis PING succeeded."
+                    : "Redis PING failed or timed out; the limiter is following its configured failure mode ("
+                            + redisStore.getLastFailureDetail() + ").";
             return new SystemStatusDto.StoreStatus("REDIS", available, true,
-                    available ? "ready" : "degraded",
-                    available
-                            ? "Redis PING succeeded."
-                            : "Redis PING failed or timed out; the limiter is following its configured failure mode.",
-                    fallbackMode);
+                    degraded ? "degraded" : "ready", detail, fallbackMode, degraded,
+                    redisStore.getLastFailureAt(), redisStore.getLastSuccessAt(),
+                    redisStore.getLastFailureDetail());
         }
         return new SystemStatusDto.StoreStatus(configuredType.name(), false, false, "unknown",
-                "The configured store type does not match the active counter store.", fallbackMode);
+                "The configured store type does not match the active counter store.", fallbackMode,
+                true, null, null, null);
     }
 
     private SystemStatusDto.MonitoringStatus monitoringStatus(AdaptiveStatusDto adaptive) {
         AdaptiveStatusDto.TrafficWindowStatus latestWindow = adaptive.trafficWindow();
+        Instant lastCompletedAt = latestWindow == null ? null : latestWindow.end();
+        String schedulerStatus;
+        if (monitoringService == null) {
+            schedulerStatus = SCHEDULER_STATUS_UNAVAILABLE;
+        } else if (lastCompletedAt != null) {
+            schedulerStatus = "active";
+        } else {
+            schedulerStatus = "configured_no_completed_windows";
+        }
+        Integer outboxPending = null;
+        Boolean outboxAvailable = null;
+        Long outboxOldestSequence = null;
+        Instant outboxOldestPublishedAt = null;
+        if (outboxStoreProvider != null) {
+            AdaptiveStatusOutboxStore outbox = outboxStoreProvider.getIfAvailable();
+            if (outbox != null) {
+                outboxPending = outbox.pendingCountOrNull();
+                outboxAvailable = outboxPending != null;
+                outboxOldestSequence = outbox.oldestPendingSequenceOrNull();
+                outboxOldestPublishedAt = outbox.oldestPendingPublishedAtOrNull();
+            }
+        }
+        int pendingWindows = (completedWindowStore instanceof RedisCompletedWindowStore redisQueue)
+                ? redisQueue.sizeOrMinusOne() : completedWindowStore.size();
+        if (pendingWindows < 0) {
+            pendingWindows = 0;
+        }
         return new SystemStatusDto.MonitoringStatus(
-                monitoringService == null ? SCHEDULER_STATUS_UNAVAILABLE : SCHEDULER_STATUS_SCHEDULED,
+                schedulerStatus,
                 monitoringProperties.getObservationInterval().toMillis() / 1000.0,
                 monitoringProperties.getEwmaAlpha(),
-                completedWindowStore.size(),
-                latestWindow == null ? null : latestWindow.end(),
-                latestWindow);
+                pendingWindows,
+                lastCompletedAt,
+                latestWindow,
+                outboxPending,
+                outboxAvailable,
+                outboxOldestSequence,
+                outboxOldestPublishedAt);
+    }
+
+    private SystemStatusDto.ModeStatus modeStatus(AdaptiveStatusDto adaptive, SystemStatusDto.MlStatus ml) {
+        GatewayAdaptiveProperties gatewayAdaptive = gatewayAdaptivePropertiesProvider == null
+                ? null : gatewayAdaptivePropertiesProvider.getIfAvailable();
+        boolean gatewayAdaptiveEnabled = gatewayAdaptive != null && gatewayAdaptive.isEnabled()
+                && gatewayAdaptive.getMode() == GatewayAdaptiveProperties.Mode.ADAPTIVE;
+        String gatewayAdaptiveMode = gatewayAdaptive == null ? "DISABLED"
+                : (gatewayAdaptiveEnabled ? "ADAPTIVE_EWMA" : "STATIC");
+        boolean mlOnlySchedulerPresent = mlOnlyEvaluationSchedulerProvider != null
+                && mlOnlyEvaluationSchedulerProvider.getIfAvailable() != null;
+        boolean mlOnly = "ML_ONLY".equals(adaptive.mode()) || mlOnlySchedulerPresent;
+        boolean globalAdaptive = adaptive.enabled();
+        String globalMode = globalAdaptive ? "ADAPTIVE" : (mlOnly ? "ML_ONLY" : "STATIC");
+        String gatewayState = rateLimitProperties.getStore() == RateLimitProperties.StoreType.REDIS
+                ? "Gateway adaptive limits use shared Redis store when gateway.adaptive is enabled; enforcement is per target+client in this process with Redis-shared limit state."
+                : "Process-local in-memory state; not a distributed/global rate-limit guarantee across instances.";
+        return new SystemStatusDto.ModeStatus(
+                globalMode,
+                globalAdaptive,
+                mlOnly,
+                gatewayAdaptiveEnabled,
+                gatewayAdaptiveMode,
+                "Mode changes are configuration-based and require application restart/redeploy. Gateway EWMA adaptive is separate from global ML adaptive.",
+                gatewayState);
     }
 
     private SystemStatusDto.MlStatus mlStatus() {

@@ -50,7 +50,8 @@ public class HttpAnomalyAssessmentProvider implements AnomalyAssessmentProvider 
             }
             evaluationTracker.recordSuccess();
             return new AnomalyAssessment(response.getIsAnomaly(), response.getAnomalyScore(),
-                    response.getPrediction(), response.getModel());
+                    response.getPrediction(), response.getModel(),
+                    response.getModelVersion(), response.getPredictionTimestamp());
         } catch (InterruptedException ex) {
             evaluationTracker.recordFailure("ML anomaly assessment was interrupted.");
             Thread.currentThread().interrupt();

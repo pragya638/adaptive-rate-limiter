@@ -1,12 +1,6 @@
 package com.example.ratelimiter.history;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.List;
-import java.util.function.ToLongFunction;
-
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import com.example.ratelimiter.history.DashboardHistoryDto.AnomalyRecord;
 import com.example.ratelimiter.history.DashboardHistoryDto.DecisionRecord;
@@ -14,81 +8,42 @@ import com.example.ratelimiter.history.DashboardHistoryDto.LimitRecord;
 import com.example.ratelimiter.history.DashboardHistoryDto.TrafficRecord;
 
 /**
- * Thread-safe, bounded, in-memory history of dashboard-facing observations.
+ * Bounded storage for dashboard-facing observations.
  *
- * <p>Each series is kept in ascending window-sequence order and is trimmed from
- * the oldest entry when its configured bound is reached. Duplicate or older
- * sequences are ignored so a retry or a late listener cannot corrupt the
- * timeline. No persistence layer is involved.
+ * <p>Each series keeps only its newest records in ascending window-sequence
+ * order. Duplicate or older sequences are ignored so retries and late listeners
+ * cannot corrupt the timeline.
  */
-@Component
-public class DashboardHistoryStore {
+public interface DashboardHistoryStore {
 
-    private final int maxRecords;
-    private final Deque<TrafficRecord> traffic = new ArrayDeque<>();
-    private final Deque<AnomalyRecord> anomalies = new ArrayDeque<>();
-    private final Deque<DecisionRecord> decisions = new ArrayDeque<>();
-    private final Deque<LimitRecord> limits = new ArrayDeque<>();
+    void recordTraffic(TrafficRecord record);
 
-    @Autowired
-    public DashboardHistoryStore(DashboardHistoryProperties properties) {
-        this(properties.getMaxRecords());
+    void recordEvaluation(AnomalyRecord anomaly, DecisionRecord decision, LimitRecord limit);
+
+    default void recordAnomaly(AnomalyRecord anomaly) {
+        throw new UnsupportedOperationException("recordAnomaly not implemented");
     }
 
-    public DashboardHistoryStore(int maxRecords) {
-        if (maxRecords < 1) {
-            throw new IllegalArgumentException("maxRecords must be at least 1");
-        }
-        this.maxRecords = maxRecords;
+    Snapshot snapshot();
+
+    /**
+     * Highest window sequence currently retained. Monitoring uses this as a
+     * startup floor so a restart with persisted history cannot publish
+     * sequences that the durable store already rejected.
+     */
+    default long latestWindowSequence() {
+        return 0L;
     }
 
-    public synchronized void recordTraffic(TrafficRecord record) {
-        if (record == null) {
-            throw new IllegalArgumentException("traffic record cannot be null");
-        }
-        append(traffic, record, TrafficRecord::windowSequence);
-    }
+    int getMaxRecords();
 
-    public synchronized void recordEvaluation(AnomalyRecord anomaly, DecisionRecord decision, LimitRecord limit) {
-        if (anomaly == null || decision == null || limit == null) {
-            throw new IllegalArgumentException("evaluation history records cannot be null");
-        }
-        append(anomalies, anomaly, AnomalyRecord::windowSequence);
-        append(decisions, decision, DecisionRecord::windowSequence);
-        append(limits, limit, LimitRecord::windowSequence);
-    }
+    String storage();
 
-    public synchronized Snapshot snapshot() {
-        return new Snapshot(
-                List.copyOf(traffic),
-                List.copyOf(anomalies),
-                List.copyOf(decisions),
-                List.copyOf(limits));
-    }
+    boolean survivesRestart();
 
-    public int getMaxRecords() {
-        return maxRecords;
-    }
+    void clear();
 
-    public synchronized void clear() {
-        traffic.clear();
-        anomalies.clear();
-        decisions.clear();
-        limits.clear();
-    }
-
-    private <T> void append(Deque<T> records, T record, ToLongFunction<T> sequence) {
-        long nextSequence = sequence.applyAsLong(record);
-        if (!records.isEmpty() && sequence.applyAsLong(records.peekLast()) >= nextSequence) {
-            return;
-        }
-        records.addLast(record);
-        while (records.size() > maxRecords) {
-            records.removeFirst();
-        }
-    }
-
-    public record Snapshot(
+    record Snapshot(
             List<TrafficRecord> traffic,
             List<AnomalyRecord> anomalies,
             List<DecisionRecord> decisions,

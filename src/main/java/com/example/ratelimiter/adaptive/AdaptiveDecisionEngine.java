@@ -2,18 +2,20 @@ package com.example.ratelimiter.adaptive;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Objects;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+
+import com.example.ratelimiter.adaptive.store.AdaptiveLimitStore;
+import com.example.ratelimiter.adaptive.store.InMemoryAdaptiveLimitStore;
+import com.example.ratelimiter.adaptive.store.LimitState;
 
 @Component
 public class AdaptiveDecisionEngine {
     private final AdaptiveEngineProperties properties;
     private final Clock clock;
-    private int currentLimit;
-    private int consecutiveNormalWindows;
-    private int consecutiveAnomalousWindows;
-    private int consecutiveGrowthWindows;
+    private final AdaptiveLimitStore limitStore;
 
     public AdaptiveDecisionEngine() {
         this(defaultProperties(), Clock.systemUTC());
@@ -23,15 +25,19 @@ public class AdaptiveDecisionEngine {
         this(properties, Clock.systemUTC());
     }
 
-    @Autowired
     public AdaptiveDecisionEngine(AdaptiveEngineProperties properties, Clock clock) {
+        this(properties, clock, defaultLimitStore(properties));
+    }
+
+    @Autowired
+    public AdaptiveDecisionEngine(AdaptiveEngineProperties properties, Clock clock, AdaptiveLimitStore limitStore) {
         if (properties == null) {
             throw new IllegalArgumentException("properties cannot be null");
         }
         this.properties = properties;
         this.properties.validate();
         this.clock = clock == null ? Clock.systemUTC() : clock;
-        this.currentLimit = clamp(properties.getInitialLimit());
+        this.limitStore = Objects.requireNonNull(limitStore, "limitStore");
     }
 
     private static AdaptiveEngineProperties defaultProperties() {
@@ -40,7 +46,21 @@ public class AdaptiveDecisionEngine {
         return props;
     }
 
+    private static AdaptiveLimitStore defaultLimitStore(AdaptiveEngineProperties properties) {
+        if (properties == null) {
+            throw new IllegalArgumentException("properties cannot be null");
+        }
+        properties.validate();
+        return new InMemoryAdaptiveLimitStore(
+                properties.getInitialLimit(), properties.getMinLimit(), properties.getMaxLimit());
+    }
+
     public synchronized AdaptiveDecision evaluate(TrafficAssessment traffic, AnomalyAssessment anomaly) {
+        return evaluate(traffic, anomaly, 0L, Long.MIN_VALUE);
+    }
+
+    public synchronized AdaptiveDecision evaluate(TrafficAssessment traffic, AnomalyAssessment anomaly,
+            long fence, long windowSequence) {
         if (traffic == null) {
             traffic = TrafficAssessment.empty();
         }
@@ -48,49 +68,55 @@ public class AdaptiveDecisionEngine {
             anomaly = AnomalyAssessment.unavailable();
         }
 
-        int baseLimit = currentLimit;
+        LimitState observed = limitStore.getState();
+        int baseLimit = clamp(observed.value());
+        int normal = observed.consecutiveNormalWindows();
+        int anomalous = observed.consecutiveAnomalousWindows();
+        int growth = observed.consecutiveGrowthWindows();
+        long sequence = windowSequence == Long.MIN_VALUE
+                ? observed.lastProcessedWindowSequence() : windowSequence;
+
+        if (windowSequence != Long.MIN_VALUE
+                && windowSequence <= observed.lastProcessedWindowSequence()) {
+            return keep(baseLimit, "WINDOW_ALREADY_PROCESSED",
+                    "Window was already evaluated by another instance.", observed,
+                    normal, anomalous, growth, observed.lastProcessedWindowSequence(), fence);
+        }
 
         if (isIdleWindow(traffic)) {
-            resetStreaks();
             return keep(baseLimit, "NO_TRAFFIC",
-                    "No traffic in the latest observation window - maintaining current limit.");
+                    "No traffic in the latest observation window - maintaining current limit.",
+                    observed, 0, 0, 0, sequence, fence);
         }
 
         if (!anomaly.isAvailable()) {
-            consecutiveAnomalousWindows = 0;
-            consecutiveGrowthWindows = 0;
             if (isHighErrorRate(traffic)) {
-                consecutiveNormalWindows = 0;
-                return decrease(baseLimit, "HIGH_ERROR_NO_ANOMALY_INFO",
+                return decrease(baseLimit, observed, normal, 0, 0, sequence, fence,
+                        "HIGH_ERROR_NO_ANOMALY_INFO",
                         "High error rate detected; decreasing limit conservatively.");
             }
             // Without an anomaly signal we neither recover nor penalise the
             // limit; hold the recovery streak rather than resetting it.
             return keep(baseLimit, "ANOMALY_UNAVAILABLE_CONSERVATIVE_FALLBACK",
-                    "Anomaly assessment unavailable - maintaining current limit (no increase).");
+                    "Anomaly assessment unavailable - maintaining current limit (no increase).",
+                    observed, normal, 0, 0, sequence, fence);
         }
 
         boolean candidate = anomaly.isAnomalous() && passesScoreGate(anomaly);
         if (candidate && properties.isAnomalyRequireCorroboration() && !isCorroborated(traffic)) {
             candidate = false;
         }
-        if (candidate) {
-            consecutiveAnomalousWindows++;
-        } else {
-            consecutiveAnomalousWindows = 0;
-        }
+        anomalous = candidate ? anomalous + 1 : 0;
 
-        if (candidate && consecutiveAnomalousWindows >= properties.getAnomalyConfirmationWindows()) {
-            consecutiveNormalWindows = 0;
-            consecutiveGrowthWindows = 0;
-            return decrease(baseLimit, "ANOMALY_DETECTED",
+        if (candidate && anomalous >= properties.getAnomalyConfirmationWindows()) {
+            return decrease(baseLimit, observed, 0, anomalous, 0, sequence, fence,
+                    "ANOMALY_DETECTED",
                     "Confirmed anomalous traffic - decreasing limit gradually for safety.");
         }
 
         if (isHighErrorRate(traffic)) {
-            consecutiveNormalWindows = 0;
-            consecutiveGrowthWindows = 0;
-            return decrease(baseLimit, "HIGH_ERROR_RATE",
+            return decrease(baseLimit, observed, 0, anomalous, 0, sequence, fence,
+                    "HIGH_ERROR_RATE",
                     "High error rate observed - decreasing limit gradually.");
         }
 
@@ -102,77 +128,102 @@ public class AdaptiveDecisionEngine {
         if (rateAvailable && ratio >= properties.getSpikeRatioThreshold()) {
             boolean corroborated = anomaly.isAnomalous() || isHighErrorRate(traffic);
             if (!properties.isSpikeRequiresCorroboration() || corroborated) {
-                resetStreaks();
-                return decrease(baseLimit, "TRAFFIC_SPIKE",
+                return decrease(baseLimit, observed, 0, anomalous, 0, sequence, fence,
+                        "TRAFFIC_SPIKE",
                         "Sudden traffic spike detected - decreasing limit as a precaution.");
             }
-            consecutiveGrowthWindows = 0;
             return keep(baseLimit, "TRAFFIC_SPIKE_UNCONFIRMED",
-                    "Traffic burst without anomaly or error corroboration - maintaining current limit.");
+                    "Traffic burst without anomaly or error corroboration - maintaining current limit.",
+                    observed, normal, anomalous, 0, sequence, fence);
         }
 
         if (candidate) {
             return keep(baseLimit, "ANOMALY_PENDING",
-                    "Anomaly detected but not yet confirmed - monitoring before decreasing the limit.");
+                    "Anomaly detected but not yet confirmed - monitoring before decreasing the limit.",
+                    observed, normal, anomalous, growth, sequence, fence);
         }
 
         if (rateAvailable && ratio >= properties.getGrowthRatioThreshold()) {
-            consecutiveGrowthWindows++;
-            if (consecutiveGrowthWindows >= properties.getGrowthConfirmationWindows()) {
-                return increase(baseLimit, properties.getIncreaseStep(), growthCeiling(),
-                        "SUSTAINED_GROWTH",
+            growth++;
+            if (growth >= properties.getGrowthConfirmationWindows()) {
+                return increase(baseLimit, observed, normal, anomalous, growth, sequence, fence,
+                        properties.getIncreaseStep(), growthCeiling(), "SUSTAINED_GROWTH",
                         "Sustained traffic growth observed - increasing limit within bounds.");
             }
             return keep(baseLimit, "GROWTH_PENDING",
-                    "Traffic growth observed but not yet sustained - monitoring before increasing the limit.");
+                    "Traffic growth observed but not yet sustained - monitoring before increasing the limit.",
+                    observed, normal, anomalous, growth, sequence, fence);
         }
-        consecutiveGrowthWindows = 0;
 
-        consecutiveNormalWindows++;
+        normal++;
         if (baseLimit < properties.getInitialLimit()
-                && consecutiveNormalWindows >= properties.getRecoveryWindows()) {
+                && normal >= properties.getRecoveryWindows()) {
             int proposed = (int) Math.min((long) properties.getInitialLimit(),
                     clamp((long) baseLimit + properties.getRecoveryStep()));
             if (proposed > baseLimit) {
-                currentLimit = proposed;
-                return new AdaptiveDecision(DecisionAction.INCREASE_LIMIT, baseLimit, proposed, "RECOVERY",
+                return finish(DecisionAction.INCREASE_LIMIT, baseLimit, proposed, "RECOVERY",
                         "Traffic has been normal for several windows - recovering the limit gradually.",
-                        Instant.now(clock));
+                        observed, normal, anomalous, 0, sequence, fence);
             }
         }
 
-        return keep(baseLimit, "NORMAL_TRAFFIC", "Normal traffic patterns - maintaining current limit.");
+        return keep(baseLimit, "NORMAL_TRAFFIC", "Normal traffic patterns - maintaining current limit.",
+                observed, normal, anomalous, 0, sequence, fence);
     }
 
-    private AdaptiveDecision keep(int baseLimit, String reasonCode, String explanation) {
-        currentLimit = baseLimit;
-        return new AdaptiveDecision(DecisionAction.KEEP_LIMIT, baseLimit, baseLimit, reasonCode,
-                explanation, Instant.now(clock));
+    private AdaptiveDecision keep(int baseLimit, String reasonCode, String explanation,
+            LimitState observed, int normal, int anomalous, int growth, long sequence, long fence) {
+        return finish(DecisionAction.KEEP_LIMIT, baseLimit, null, reasonCode, explanation,
+                observed, normal, anomalous, growth, sequence, fence);
     }
 
-    private AdaptiveDecision decrease(int baseLimit, String reasonCode, String explanation) {
-        int decrease = calculateDecrease(baseLimit);
-        int proposed = clamp((long) baseLimit - decrease);
+    private AdaptiveDecision decrease(int baseLimit, LimitState observed,
+            int normal, int anomalous, int growth, long sequence, long fence,
+            String reasonCode, String explanation) {
+        int proposed = clamp((long) baseLimit - calculateDecrease(baseLimit));
         if (proposed == baseLimit) {
-            currentLimit = baseLimit;
-            return new AdaptiveDecision(DecisionAction.KEEP_LIMIT, baseLimit, baseLimit, "AT_MIN_LIMIT",
-                    "Limit is already at the configured minimum.", Instant.now(clock));
+            return keep(baseLimit, "AT_MIN_LIMIT",
+                    "Limit is already at the configured minimum.", observed,
+                    normal, anomalous, growth, sequence, fence);
         }
-        currentLimit = proposed;
-        return new AdaptiveDecision(DecisionAction.DECREASE_LIMIT, baseLimit, proposed, reasonCode,
-                explanation, Instant.now(clock));
+        return finish(DecisionAction.DECREASE_LIMIT, baseLimit, proposed, reasonCode, explanation,
+                observed, normal, anomalous, growth, sequence, fence);
     }
 
-    private AdaptiveDecision increase(int baseLimit, int step, int ceiling, String reasonCode, String explanation) {
+    private AdaptiveDecision increase(int baseLimit, LimitState observed,
+            int normal, int anomalous, int growth, long sequence, long fence,
+            int step, int ceiling, String reasonCode, String explanation) {
         int proposed = clampUpTo((long) baseLimit + step, ceiling);
         if (proposed == baseLimit) {
-            currentLimit = baseLimit;
-            return new AdaptiveDecision(DecisionAction.KEEP_LIMIT, baseLimit, baseLimit, "AT_MAX_LIMIT",
-                    "Limit is already at the configured maximum.", Instant.now(clock));
+            return keep(baseLimit, "AT_MAX_LIMIT",
+                    "Limit is already at the configured maximum.", observed,
+                    normal, anomalous, growth, sequence, fence);
         }
-        currentLimit = proposed;
-        return new AdaptiveDecision(DecisionAction.INCREASE_LIMIT, baseLimit, proposed, reasonCode,
-                explanation, Instant.now(clock));
+        return finish(DecisionAction.INCREASE_LIMIT, baseLimit, proposed, reasonCode, explanation,
+                observed, normal, anomalous, growth, sequence, fence);
+    }
+
+    private AdaptiveDecision finish(DecisionAction action, int baseLimit, Integer proposedLimit,
+            String reasonCode, String explanation, LimitState observed,
+            int normal, int anomalous, int growth, long sequence, long fence) {
+        LimitState desired = observed.withCounters(normal, anomalous, growth, sequence);
+        if (proposedLimit != null) {
+            desired = desired.withValue(clamp(proposedLimit));
+        }
+        int applied = baseLimit;
+        if (!sameDecisionState(desired, observed)) {
+            LimitState result = limitStore.updateState(observed.version(), desired, fence);
+            applied = clamp(result.value());
+        }
+        return new AdaptiveDecision(action, baseLimit, applied, reasonCode, explanation, Instant.now(clock));
+    }
+
+    private static boolean sameDecisionState(LimitState left, LimitState right) {
+        return left.value() == right.value()
+                && left.consecutiveNormalWindows() == right.consecutiveNormalWindows()
+                && left.consecutiveAnomalousWindows() == right.consecutiveAnomalousWindows()
+                && left.consecutiveGrowthWindows() == right.consecutiveGrowthWindows()
+                && left.lastProcessedWindowSequence() == right.lastProcessedWindowSequence();
     }
 
     /**
@@ -280,18 +331,26 @@ public class AdaptiveDecisionEngine {
         return (int) value;
     }
 
-    private void resetStreaks() {
-        consecutiveNormalWindows = 0;
-        consecutiveAnomalousWindows = 0;
-        consecutiveGrowthWindows = 0;
+    private int currentLimit() {
+        return clamp(limitStore.getCurrentLimit());
     }
 
     public synchronized int getCurrentLimit() {
-        return currentLimit;
+        return currentLimit();
+    }
+
+    public synchronized long getLastProcessedWindowSequence() {
+        return limitStore.getState().lastProcessedWindowSequence();
+    }
+
+    public synchronized boolean isProcessedSequence(long windowSequence) {
+        return limitStore.isProcessedSequence(windowSequence);
     }
 
     public synchronized void reset() {
-        this.currentLimit = clamp(properties.getInitialLimit());
-        resetStreaks();
+        LimitState state = limitStore.getState();
+        LimitState desired = state.withValue(clamp(properties.getInitialLimit()))
+                .withCounters(0, 0, 0, Long.MIN_VALUE);
+        limitStore.updateState(state.version(), desired, 0L);
     }
 }
