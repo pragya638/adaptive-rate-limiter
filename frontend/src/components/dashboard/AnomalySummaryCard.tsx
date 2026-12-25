@@ -22,7 +22,7 @@ export function AnomalySummaryCard({
     return (
       <SectionCard
         title="Latest anomaly assessment"
-        description="Isolation Forest output from the latest adaptive evaluation."
+        description="Global limiter Isolation Forest output from the latest adaptive evaluation, separate from gateway target status."
       >
         <EmptyState
           compact
@@ -38,7 +38,7 @@ export function AnomalySummaryCard({
     return (
       <SectionCard
         title="Latest anomaly assessment"
-        description="Isolation Forest output from the latest adaptive evaluation."
+        description="Global limiter Isolation Forest output from the latest adaptive evaluation, separate from gateway target status."
       >
         <EmptyState
           compact
@@ -54,7 +54,7 @@ export function AnomalySummaryCard({
     return (
       <SectionCard
         title="Latest anomaly assessment"
-        description="Isolation Forest output from the latest adaptive evaluation."
+        description="Global limiter Isolation Forest output from the latest adaptive evaluation, separate from gateway target status."
         actions={<Badge tone="warning" dot>ML unavailable</Badge>}
       >
         <EmptyState

@@ -52,6 +52,7 @@ interface RequestTesterProps {
   currentLimit?: number;
   sendRequest?: (
     clientId: string,
+    apiKey: string,
     signal?: AbortSignal,
   ) => Promise<DemoResponse>;
   onRunComplete?: () => void;
@@ -98,18 +99,28 @@ function formatBody(result: TestResult): string {
   }
 }
 
+function statusResultLabel(status: number | null): string | null {
+  if (status === null) return null;
+  if (status === 200) return "200 — Request accepted";
+  if (status === 401) return "401 — Authentication failed";
+  if (status === 403) return "403 — Client or target not permitted";
+  if (status === 429) return "429 — Rate limit exceeded";
+  if (status >= 500 && status < 600) return "5xx — Gateway or upstream error";
+  return `HTTP ${status}`;
+}
+
 function OutcomeBadge({ result }: { result: TestResult }) {
   if (result.outcome === "allowed") {
     return (
       <Badge tone="success" dot>
-        HTTP 200 Allowed
+        200 — Request accepted
       </Badge>
     );
   }
   if (result.outcome === "rejected") {
     return (
       <Badge tone="danger" dot>
-        HTTP 429 Rejected
+        429 — Rate limit exceeded
       </Badge>
     );
   }
@@ -128,8 +139,11 @@ function OutcomeBadge({ result }: { result: TestResult }) {
     );
   }
   return (
-    <Badge tone="warning" dot>
-      HTTP {result.status}
+    <Badge
+      tone={result.status === 401 || result.status === 403 ? "danger" : "warning"}
+      dot
+    >
+      {statusResultLabel(result.status)}
     </Badge>
   );
 }
@@ -139,7 +153,8 @@ export function RequestTester({
   sendRequest,
   onRunComplete,
 }: RequestTesterProps) {
-  const [clientId, setClientId] = useState("dashboard-test");
+  const [clientId, setClientId] = useState("smoke");
+  const [apiKey, setApiKey] = useState("");
   const [requestCount, setRequestCount] = useState("10");
   const [formError, setFormError] = useState<string | null>(null);
   const [results, setResults] = useState<TestResult[]>([]);
@@ -167,6 +182,8 @@ export function RequestTester({
     (result) =>
       result.outcome === "network" || result.outcome === "cancelled",
   ).length;
+  const hasAuthFailure = results.some((result) => result.status === 401);
+  const hasPermissionFailure = results.some((result) => result.status === 403);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -178,6 +195,10 @@ export function RequestTester({
       setFormError(
         "Client ID must be 1-64 characters using letters, numbers, dots, underscores, colons, or hyphens.",
       );
+      return;
+    }
+    if (!apiKey) {
+      setFormError("Enter the API key registered for this client ID.");
       return;
     }
     if (
@@ -192,6 +213,9 @@ export function RequestTester({
     }
 
     setFormError(null);
+
+    const apiKeyForRun = apiKey;
+    setApiKey("");
 
     const runId = runIdRef.current + 1;
     runIdRef.current = runId;
@@ -214,6 +238,7 @@ export function RequestTester({
         try {
           const response = await (sendRequest ?? api.demoRequest)(
             trimmedClientId,
+            apiKeyForRun,
             controller.signal,
           );
           if (runIdRef.current !== runId) {
@@ -270,14 +295,14 @@ export function RequestTester({
   return (
     <SectionCard
       title="Request tester"
-      description={`Send real requests to the protected /api/demo endpoint. Each request uses the X-Client-Id header and is counted by the backend.${currentLimit === undefined ? "" : ` The backend currently reports a limit of ${currentLimit} request(s) per window.`}`}
+      description={`Send a manual request through the protected API gateway to verify authentication, response status, and rate-limit enforcement.${currentLimit === undefined ? "" : ` The backend currently reports a limit of ${currentLimit} request(s) per window.`}`}
       actions={<Badge tone="info">Live API</Badge>}
     >
       <form
         noValidate
         onSubmit={handleSubmit}
         aria-busy={isRunning}
-        className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end"
+        className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_auto] sm:items-end"
       >
         <label className="block text-sm">
           <span className="text-xs font-medium text-slate-600">Client ID</span>
@@ -292,8 +317,25 @@ export function RequestTester({
             className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
           />
           <span className="mt-1 block text-[11px] text-slate-400">
-            Sent as <span className="font-mono">X-Client-Id</span>. Use a new ID
-            for a fresh limiter bucket.
+            Registered client ID used for authentication.
+          </span>
+        </label>
+
+        <label className="block text-sm">
+          <span className="text-xs font-medium text-slate-600">API key</span>
+          <input
+            type="password"
+            aria-label="API key"
+            value={apiKey}
+            onChange={(event) => setApiKey(event.target.value)}
+            disabled={isRunning}
+            autoComplete="off"
+            spellCheck={false}
+            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
+          />
+          <span className="mt-1 block text-[11px] text-slate-400">
+            Required for keyed clients. Held only for this run and never stored
+            in the browser.
           </span>
         </label>
 
@@ -346,6 +388,28 @@ export function RequestTester({
       {formError ? (
         <Notice tone="danger" title="Check the test inputs" className="mt-4">
           {formError}
+        </Notice>
+      ) : null}
+
+      {hasAuthFailure ? (
+        <Notice tone="danger" title="401 — Authentication failed" className="mt-4">
+          Use a registered client ID and its matching API key. In production, use{" "}
+          <span className="font-mono">smoke</span> with{" "}
+          <span className="font-mono">SMOKE_API_KEY</span>; in local development,
+          use <span className="font-mono">traffic-replay</span> with{" "}
+          <span className="font-mono">GATEWAY_REPLAY_API_KEY</span>. Secret
+          values are never shown or stored in the browser.
+        </Notice>
+      ) : null}
+
+      {hasPermissionFailure ? (
+        <Notice
+          tone="warning"
+          title="403 — Client or target not permitted"
+          className="mt-4"
+        >
+          The client ID is not authorized for this gateway target. Check the
+          registered client and target configuration.
         </Notice>
       ) : null}
 
@@ -428,9 +492,8 @@ export function RequestTester({
           </div>
 
           <p className="text-xs leading-5 text-slate-500">
-            These run totals are calculated only from the responses above. The
-            metric cards higher on this page are backend cumulative counters and
-            update after the next metrics poll.
+            Results reflect the actual status, headers, and latency returned for
+            this run.
           </p>
 
           <div className="max-h-[30rem] overflow-auto rounded-xl border border-slate-200">
@@ -510,7 +573,7 @@ export function RequestTester({
             compact
             icon={<Gauge aria-hidden="true" className="h-5 w-5" />}
             title="No test requests yet"
-            description="Choose a client ID and request count, then run the test. Results show the actual status, headers, body, and latency returned by the backend."
+            description="Enter a registered client ID and API key, then choose a request count. Results show the actual status, headers, body, and latency returned by the gateway."
           />
         </div>
       ) : null}

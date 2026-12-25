@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DashboardData } from "../hooks/useDashboardData";
 import {
+  gatewayAdaptiveFixture,
   healthFixture,
   historyFixture,
   metricsFixture,
@@ -14,6 +15,7 @@ vi.mock("../hooks/useDashboardData", () => ({
   POLLING: {
     metricsMs: 5_000,
     statusMs: 5_000,
+    gatewayAdaptiveMs: 10_000,
     systemStatusMs: 10_000,
     historyMs: 10_000,
     healthMs: 10_000,
@@ -51,6 +53,7 @@ function dashboardData(
     metricsQuery: queryResult(metricsFixture()),
     statusQuery: queryResult(statusFixture()),
     systemStatusQuery: queryResult(systemStatusFixture()),
+    gatewayAdaptiveQuery: queryResult(gatewayAdaptiveFixture()),
     historyQuery: queryResult(historyFixture()),
     healthQuery: queryResult(healthFixture()),
     trafficHistory: [],

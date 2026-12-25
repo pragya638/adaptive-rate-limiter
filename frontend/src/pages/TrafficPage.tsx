@@ -21,7 +21,6 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { ErrorState } from "../components/ui/ErrorState";
 import { LoadingState } from "../components/ui/LoadingState";
 import { MetricCard } from "../components/ui/MetricCard";
-import { Notice } from "../components/ui/Notice";
 import { PageHeader } from "../components/ui/PageHeader";
 import { SectionCard } from "../components/ui/SectionCard";
 import { useDashboardData } from "../hooks/useDashboardData";
@@ -57,8 +56,8 @@ export function TrafficPage() {
       <div className="space-y-6">
         <PageHeader
           eyebrow="Operations"
-          title="Traffic Monitoring"
-          description="Completed monitoring windows, request rates, limiter outcomes, and error ratios reported by the backend."
+          title="Live Traffic"
+          description="Live polling of completed monitoring windows, request rates, limiter outcomes, and error ratios reported by the backend."
         />
         <LoadingState />
       </div>
@@ -70,8 +69,8 @@ export function TrafficPage() {
       <div className="space-y-6">
         <PageHeader
           eyebrow="Operations"
-          title="Traffic Monitoring"
-          description="Completed monitoring windows, request rates, limiter outcomes, and error ratios reported by the backend."
+          title="Live Traffic"
+          description="Live polling of completed monitoring windows, request rates, limiter outcomes, and error ratios reported by the backend."
         />
         <ErrorState
           title="Traffic metrics unavailable"
@@ -87,9 +86,8 @@ export function TrafficPage() {
     <div className="space-y-6">
       <PageHeader
         eyebrow="Operations"
-        title="Traffic Monitoring"
-        description="Completed monitoring windows, request rates, limiter outcomes, and error ratios reported by the backend."
-        actions={<Notice tone="info">Values are for this backend instance only.</Notice>}
+        title="Live Traffic"
+        description="Completed monitoring windows, request rates, limiter outcomes, and error ratios."
       />
 
       <StaleDataBanner
@@ -158,19 +156,10 @@ export function TrafficPage() {
         />
       </div>
 
-      <Notice tone="warning" title="How these counters are defined">
-        <p>
-          "Allowed" means approved by the limiter, not an HTTP 2xx response.
-          "Rate-limited" is specifically HTTP 429. The backend does not expose an
-          exact non-429 error count, so this dashboard does not estimate one.
-        </p>
-      </Notice>
-
       <div className="grid gap-4 xl:grid-cols-2">
         <SectionCard
           title="Request rate and EWMA trend"
-          description="Current request rate compared with the backend-calculated EWMA across completed windows."
-          actions={<span className="text-[11px] text-slate-400">Server history</span>}
+          description="Current request rate compared with the EWMA across completed windows."
         >
           <TrafficTrendChart
             data={trafficHistory}
@@ -181,24 +170,18 @@ export function TrafficPage() {
 
         <SectionCard
           title="Error-rate trends"
-          description="Per-window client error rate alongside the cumulative error rate reported at each window end."
-          actions={<span className="text-[11px] text-slate-400">Server history</span>}
+          description="Per-window client error rate alongside the cumulative error rate at each window end."
         >
           <ErrorRateChart
             data={trafficHistory}
             emptyTitle={emptyTitle}
             emptyDescription={emptyDescription}
           />
-          <p className="mt-1 text-[11px] leading-5 text-slate-400">
-            The dashed line is a cumulative snapshot at window end, not a
-            per-window error rate. Client error rate excludes 429 responses.
-          </p>
         </SectionCard>
 
         <SectionCard
           title="Allowed vs rejected requests"
           description="Limiter outcomes for each completed window in the selected range."
-          actions={<span className="text-[11px] text-slate-400">Server history</span>}
         >
           <AllowedRejectedChart
             data={trafficHistory}
@@ -210,7 +193,6 @@ export function TrafficPage() {
         <SectionCard
           title="Request rejection rate"
           description="429 responses divided by all limiter outcomes recorded for the window."
-          actions={<span className="text-[11px] text-slate-400">Server history</span>}
         >
           <RejectionRateChart
             data={trafficHistory}
@@ -232,7 +214,7 @@ export function TrafficPage() {
               title={emptyTitle ?? "No completed windows observed yet"}
               description={
                 emptyDescription ??
-                "A new row appears after the monitoring scheduler completes a window and the dashboard polls the updated sequence."
+                "A new row appears when the next monitoring window completes."
               }
             />
           </div>
