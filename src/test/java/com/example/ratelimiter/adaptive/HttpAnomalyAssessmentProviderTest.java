@@ -77,6 +77,24 @@ class HttpAnomalyAssessmentProviderTest {
     }
 
     @Test
+    @DisplayName("unavailable ML assessments drive the conservative engine fallback without increasing the limit")
+    void unavailableAssessmentDrivesConservativeFallback() throws Exception {
+        when(client.detect(any(TrafficFeaturesRequest.class))).thenThrow(new IOException("connection refused"));
+        AdaptiveDecisionEngine engine = new AdaptiveDecisionEngine(
+                new AdaptiveEngineProperties(),
+                Clock.fixed(Instant.parse("2026-01-01T10:00:00Z"), ZoneOffset.UTC));
+
+        AnomalyAssessment assessment = provider.assess(traffic());
+        AdaptiveDecision decision = engine.evaluate(traffic(), assessment);
+
+        assertThat(assessment.isAvailable()).isFalse();
+        assertThat(decision.getAction()).isEqualTo(DecisionAction.KEEP_LIMIT);
+        assertThat(decision.getReasonCode()).isEqualTo("ANOMALY_UNAVAILABLE_CONSERVATIVE_FALLBACK");
+        assertThat(decision.getProposedLimit()).isEqualTo(engine.getCurrentLimit());
+        assertThat(engine.getCurrentLimit()).isEqualTo(100);
+    }
+
+    @Test
     @DisplayName("invalid ML responses return an unavailable assessment")
     void invalidResponseReturnsUnavailable() throws Exception {
         DetectResponseDto response = new DetectResponseDto();

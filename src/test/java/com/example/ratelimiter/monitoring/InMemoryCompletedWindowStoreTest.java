@@ -8,11 +8,11 @@ import java.time.Instant;
 
 import org.junit.jupiter.api.Test;
 
-class CompletedWindowStoreTest {
+class InMemoryCompletedWindowStoreTest {
 
     @Test
     void publishesAndConsumesWindowsInSequenceOrder() {
-        CompletedWindowStore store = new CompletedWindowStore();
+        InMemoryCompletedWindowStore store = new InMemoryCompletedWindowStore();
 
         store.publish(window(1L));
         store.publish(window(2L));
@@ -26,7 +26,7 @@ class CompletedWindowStoreTest {
 
     @Test
     void peekDoesNotRemoveTheWindow() {
-        CompletedWindowStore store = new CompletedWindowStore();
+        InMemoryCompletedWindowStore store = new InMemoryCompletedWindowStore();
         TrafficMetricsDto window = window(7L);
 
         store.publish(window);
@@ -37,7 +37,7 @@ class CompletedWindowStoreTest {
 
     @Test
     void dropsTheOldestWindowWhenTheBufferIsFull() {
-        CompletedWindowStore store = new CompletedWindowStore(2);
+        InMemoryCompletedWindowStore store = new InMemoryCompletedWindowStore(2);
 
         store.publish(window(1L));
         store.publish(window(2L));

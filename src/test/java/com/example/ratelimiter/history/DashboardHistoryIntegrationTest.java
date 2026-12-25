@@ -19,6 +19,7 @@ import com.example.ratelimiter.monitoring.TrafficMetrics;
 import com.example.ratelimiter.monitoring.TrafficMetricsDto;
 
 @SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:dashboard-history-integration-test;DB_CLOSE_DELAY=-1",
         "adaptive.enabled=false",
         "rate-limit.max-requests=1",
         "rate-limit.window=60s",
@@ -52,8 +53,8 @@ class DashboardHistoryIntegrationTest {
     void historyEndpointStartsEmpty() throws Exception {
         mockMvc.perform(get(HISTORY))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.storage").value("MEMORY"))
-                .andExpect(jsonPath("$.survivesRestart").value(false))
+                .andExpect(jsonPath("$.storage").value("DATABASE"))
+                .andExpect(jsonPath("$.survivesRestart").value(true))
                 .andExpect(jsonPath("$.maxRecords").value(2))
                 .andExpect(jsonPath("$.traffic.length()").value(0))
                 .andExpect(jsonPath("$.anomalies.length()").value(0))
@@ -67,6 +68,8 @@ class DashboardHistoryIntegrationTest {
         for (int sequence = 1; sequence <= 3; sequence++) {
             historyService.recordTrafficWindow(window(sequence));
         }
+
+        assertThat(historyStore.latestWindowSequence()).isEqualTo(3L);
 
         mockMvc.perform(get(HISTORY))
                 .andExpect(status().isOk())

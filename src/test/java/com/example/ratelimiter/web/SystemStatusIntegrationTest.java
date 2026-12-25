@@ -49,16 +49,29 @@ class SystemStatusIntegrationTest {
                 .andExpect(jsonPath("$.store.verified").value(true))
                 .andExpect(jsonPath("$.store.status").value("ready"))
                 .andExpect(jsonPath("$.store.fallbackMode").doesNotExist())
-                .andExpect(jsonPath("$.monitoring.schedulerStatus").value("scheduled"))
+                .andExpect(jsonPath("$.monitoring.schedulerStatus").value("configured_no_completed_windows"))
                 .andExpect(jsonPath("$.monitoring.pendingWindows").isNumber())
                 .andExpect(jsonPath("$.monitoring.lastCompletedAt").doesNotExist())
                 .andExpect(jsonPath("$.monitoring.latestWindow").exists())
+                .andExpect(jsonPath("$.modes.globalLimiterMode").value("STATIC"))
+                .andExpect(jsonPath("$.modes.modeSwitchNote").isNotEmpty())
                 .andExpect(jsonPath("$.ml.available").value(false))
                 .andExpect(jsonPath("$.ml.status").value("unavailable"))
                 .andExpect(jsonPath("$.ml.lastSuccessfulEvaluationAt").doesNotExist())
                 .andExpect(jsonPath("$.ml.lastFailureAt").doesNotExist())
                 .andExpect(jsonPath("$.ml.modelInfo").doesNotExist())
                 .andExpect(jsonPath("$.adaptive.mode").value("STATIC"));
+    }
+
+    @Test
+    @DisplayName("system status reports ML unavailable when the health check cannot be reached")
+    void systemStatusReportsMlUnavailable() throws Exception {
+        mockMvc.perform(get(SYSTEM_STATUS))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ml.available").value(false))
+                .andExpect(jsonPath("$.ml.status").value("unavailable"))
+                .andExpect(jsonPath("$.ml.lastSuccessfulEvaluationAt").doesNotExist())
+                .andExpect(jsonPath("$.ml.modelInfo").doesNotExist());
     }
 
     @Test

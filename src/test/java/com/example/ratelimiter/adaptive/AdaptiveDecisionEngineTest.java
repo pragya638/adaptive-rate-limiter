@@ -61,6 +61,35 @@ class AdaptiveDecisionEngineTest {
     }
 
     @Test
+    void unavailableMlHoldsSustainedGrowthLimit() {
+        TrafficAssessment traffic = new TrafficAssessment(65.0, 50.0, 0.01, 2000L, 1980L, 20L);
+        AnomalyAssessment normalMl = new AnomalyAssessment(false, -0.2, "normal", "IsolationForest");
+        double growthRatio = traffic.getCurrentRequestRate() / traffic.getEwmaRequestRate();
+
+        assertTrue(growthRatio >= properties.getGrowthRatioThreshold());
+        assertTrue(growthRatio < properties.getSpikeRatioThreshold());
+        assertTrue(traffic.getEffectiveErrorRate() < properties.getHighErrorRateThreshold());
+        assertEquals(2000L, traffic.getTotalRequests());
+
+        AdaptiveDecision withMl = new AdaptiveDecisionEngine(properties,
+                Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC))
+                .evaluate(traffic, normalMl);
+        assertEquals(DecisionAction.INCREASE_LIMIT, withMl.getAction());
+        assertEquals("SUSTAINED_GROWTH", withMl.getReasonCode());
+        assertEquals(110, withMl.getProposedLimit());
+
+        AdaptiveDecisionEngine engineWithoutMl = new AdaptiveDecisionEngine(properties,
+                Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+        AdaptiveDecision withoutMl = engineWithoutMl.evaluate(traffic, AnomalyAssessment.unavailable());
+
+        assertEquals(DecisionAction.KEEP_LIMIT, withoutMl.getAction());
+        assertEquals("ANOMALY_UNAVAILABLE_CONSERVATIVE_FALLBACK", withoutMl.getReasonCode());
+        assertEquals(100, withoutMl.getCurrentLimit());
+        assertEquals(100, withoutMl.getProposedLimit());
+        assertEquals(100, engineWithoutMl.getCurrentLimit());
+    }
+
+    @Test
     void threeTimesSpikeAtNonDefaultLimitDecreasesLimit() {
         properties.setMinLimit(1);
         properties.setInitialLimit(5);
@@ -310,6 +339,9 @@ class AdaptiveDecisionEngineTest {
         AdaptiveDecision decision = engine.evaluate(traffic, anomaly);
         assertEquals(DecisionAction.KEEP_LIMIT, decision.getAction());
         assertEquals("ANOMALY_UNAVAILABLE_CONSERVATIVE_FALLBACK", decision.getReasonCode());
+        assertEquals(100, decision.getCurrentLimit());
+        assertEquals(100, decision.getProposedLimit());
+        assertEquals(100, engine.getCurrentLimit());
     }
 
     @Test
@@ -320,7 +352,10 @@ class AdaptiveDecisionEngineTest {
         AnomalyAssessment anomaly = AnomalyAssessment.unavailable();
         AdaptiveDecision decision = engine.evaluate(traffic, anomaly);
         assertEquals(DecisionAction.KEEP_LIMIT, decision.getAction());
+        assertEquals("ANOMALY_UNAVAILABLE_CONSERVATIVE_FALLBACK", decision.getReasonCode());
+        assertEquals(100, decision.getCurrentLimit());
         assertEquals(100, decision.getProposedLimit());
+        assertEquals(100, engine.getCurrentLimit());
     }
 
     @Test

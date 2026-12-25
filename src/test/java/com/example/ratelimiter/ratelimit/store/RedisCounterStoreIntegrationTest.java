@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -25,6 +26,7 @@ class RedisCounterStoreIntegrationTest {
     private static RedisTestServer server;
     private static RedisCounterStore store;
     private static RedisRateLimitProperties properties;
+    private static String keyPrefix;
 
     @BeforeAll
     static void startRedis() {
@@ -33,7 +35,8 @@ class RedisCounterStoreIntegrationTest {
             return;
         }
         properties = new RedisRateLimitProperties();
-        properties.setKeyPrefix("rl-test-counter");
+        keyPrefix = server.keyPrefix("rl-test-counter");
+        properties.setKeyPrefix(keyPrefix);
         properties.setTtlGrace(Duration.ZERO);
         store = new RedisCounterStore(server.template(), properties);
     }
@@ -46,9 +49,22 @@ class RedisCounterStoreIntegrationTest {
     }
 
     @BeforeEach
-    void flushRedis() {
+    void resetNamespace() {
         Assumptions.assumeTrue(server != null, RedisTestServer.UNAVAILABLE_REASON);
-        server.flush();
+        server.cleanNamespace();
+    }
+
+    @Test
+    void cleanupOnlyRemovesNamespacedKeys() {
+        String foreignKey = "foreign-keep-" + UUID.randomUUID();
+        server.template().opsForValue().set(foreignKey, "keep");
+        store.increment("client", 7_000, 200);
+
+        server.cleanNamespace();
+
+        assertThat(server.template().hasKey(foreignKey)).isTrue();
+        assertThat(server.template().keys(keyPrefix + ":fw:*")).isEmpty();
+        server.template().delete(foreignKey);
     }
 
     @Test
@@ -91,7 +107,7 @@ class RedisCounterStoreIntegrationTest {
         try {
             List<Callable<Long>> tasks = new ArrayList<>();
             for (int i = 0; i < threads * perThread; i++) {
-                tasks.add(() -> store.increment("concurrent", 5_000, 1_000).count());
+                tasks.add(() -> store.increment("concurrent", 5_000, 60_000).count());
             }
             List<Future<Long>> results = executor.invokeAll(tasks);
             long max = results.stream().mapToLong(result -> {
@@ -114,6 +130,6 @@ class RedisCounterStoreIntegrationTest {
 
         store.reset();
 
-        assertThat(server.template().keys("rl-test-counter:fw:*")).isEmpty();
+        assertThat(server.template().keys(keyPrefix + ":fw:*")).isEmpty();
     }
 }

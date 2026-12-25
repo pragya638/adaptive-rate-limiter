@@ -147,7 +147,7 @@ class MonitoringServiceConcurrencyTest {
                 Instant.parse("2026-03-01T00:00:00Z"));
         TrafficMetrics metrics = new TrafficMetrics(clock);
         MonitoringProperties props = new MonitoringServiceTest.TestProps(0.5, Duration.ofSeconds(10));
-        CompletedWindowStore store = new CompletedWindowStore();
+        CompletedWindowStore store = new InMemoryCompletedWindowStore();
         CountDownLatch listenerEntered = new CountDownLatch(1);
         CountDownLatch releaseListener = new CountDownLatch(1);
         CompletedWindowListener blockingListener = window -> {
@@ -201,7 +201,12 @@ class MonitoringServiceConcurrencyTest {
 
         @Override
         public void closeWindow(Duration windowDuration) {
-            super.closeWindow(windowDuration);
+            closeWindow(windowDuration, null);
+        }
+
+        @Override
+        public void closeWindow(Duration windowDuration, MonitoringWindowSequenceAllocator sequenceAllocator) {
+            super.closeWindow(windowDuration, sequenceAllocator);
             if (blockNextClose.compareAndSet(true, false)) {
                 windowClosed.countDown();
                 try {

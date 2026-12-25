@@ -10,8 +10,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.time.Duration;
+import java.util.List;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
@@ -22,6 +23,8 @@ import com.example.ratelimiter.adaptive.AdaptiveIntegrationProperties;
 import com.example.ratelimiter.config.RedisRateLimitProperties;
 
 class RedisAdaptiveEvaluationLockTest {
+
+    private static final String TOKEN = "7:abc";
 
     private StringRedisTemplate redisTemplate;
     private ValueOperations<String, String> valueOperations;
@@ -42,57 +45,76 @@ class RedisAdaptiveEvaluationLockTest {
         integrationProperties.setEvaluationLockTtlSeconds(5);
     }
 
+    @AfterEach
+    void clearFence() {
+        FencingContext.clear();
+    }
+
     @Test
-    void acquiresOnlyWhenSetNxSucceeds() {
-        when(valueOperations.setIfAbsent(eq("test:adaptive:lock"), anyString(), eq(Duration.ofSeconds(5))))
-                .thenReturn(true);
-        RedisAdaptiveEvaluationLock lock =
-                new RedisAdaptiveEvaluationLock(redisTemplate, properties, integrationProperties);
+    void acquiresAndExposesFencingToken() {
+        when(redisTemplate.execute(any(), eq(List.of("test:adaptive:lock", "test:adaptive:epoch")),
+                anyString(), anyString())).thenReturn(TOKEN);
+        RedisAdaptiveEvaluationLock lock = newLock();
 
         assertThat(lock.tryAcquire()).isTrue();
-        verify(valueOperations).setIfAbsent(eq("test:adaptive:lock"), anyString(), eq(Duration.ofSeconds(5)));
+        assertThat(lock.fence()).isEqualTo(7L);
+        assertThat(FencingContext.currentFence()).isEqualTo(7L);
     }
 
     @Test
     void doesNotAcquireWhenAnotherInstanceHoldsTheLock() {
-        when(valueOperations.setIfAbsent(eq("test:adaptive:lock"), anyString(), eq(Duration.ofSeconds(5))))
-                .thenReturn(false);
-        RedisAdaptiveEvaluationLock lock =
-                new RedisAdaptiveEvaluationLock(redisTemplate, properties, integrationProperties);
+        when(redisTemplate.execute(any(), anyList(), anyString(), anyString())).thenReturn(null);
+        RedisAdaptiveEvaluationLock lock = newLock();
 
         assertThat(lock.tryAcquire()).isFalse();
+        assertThat(lock.fence()).isZero();
     }
 
     @Test
     void skipsAdaptiveEvaluationWhenRedisIsUnavailable() {
-        when(valueOperations.setIfAbsent(eq("test:adaptive:lock"), anyString(), eq(Duration.ofSeconds(5))))
+        when(redisTemplate.execute(any(), anyList(), anyString(), anyString()))
                 .thenThrow(new RedisConnectionFailureException("down"));
-        RedisAdaptiveEvaluationLock lock =
-                new RedisAdaptiveEvaluationLock(redisTemplate, properties, integrationProperties);
+        RedisAdaptiveEvaluationLock lock = newLock();
 
         assertThat(lock.tryAcquire()).isFalse();
+        assertThat(FencingContext.currentFence()).isZero();
+    }
+
+    @Test
+    void renewsOwnedLease() {
+        when(redisTemplate.execute(any(), eq(List.of("test:adaptive:lock", "test:adaptive:epoch")),
+                anyString(), anyString())).thenReturn(TOKEN);
+        when(redisTemplate.execute(any(), eq(List.of("test:adaptive:lock")), anyString(), anyString()))
+                .thenReturn(1L);
+        RedisAdaptiveEvaluationLock lock = newLock();
+        assertThat(lock.tryAcquire()).isTrue();
+
+        assertThat(lock.renew()).isTrue();
     }
 
     @Test
     void releaseIsNoOpWhenLockWasNotAcquired() {
-        RedisAdaptiveEvaluationLock lock =
-                new RedisAdaptiveEvaluationLock(redisTemplate, properties, integrationProperties);
+        RedisAdaptiveEvaluationLock lock = newLock();
 
         lock.release();
 
-        verify(redisTemplate, never()).execute(any(), anyList(), any());
+        verify(redisTemplate, never()).execute(any(), anyList(), anyString());
     }
 
     @Test
-    void releasesOwnedLock() {
-        when(valueOperations.setIfAbsent(eq("test:adaptive:lock"), anyString(), eq(Duration.ofSeconds(5))))
-                .thenReturn(true);
-        RedisAdaptiveEvaluationLock lock =
-                new RedisAdaptiveEvaluationLock(redisTemplate, properties, integrationProperties);
-        lock.tryAcquire();
+    void releasesOwnedLockAndClearsFence() {
+        when(redisTemplate.execute(any(), eq(List.of("test:adaptive:lock", "test:adaptive:epoch")),
+                anyString(), anyString())).thenReturn(TOKEN);
+        RedisAdaptiveEvaluationLock lock = newLock();
+        assertThat(lock.tryAcquire()).isTrue();
 
         lock.release();
 
-        verify(redisTemplate).execute(any(), eq(java.util.List.of("test:adaptive:lock")), anyString());
+        verify(redisTemplate).execute(any(), eq(List.of("test:adaptive:lock")), eq(TOKEN));
+        assertThat(FencingContext.currentFence()).isZero();
+    }
+
+    private RedisAdaptiveEvaluationLock newLock() {
+        return new RedisAdaptiveEvaluationLock(redisTemplate, properties, integrationProperties);
     }
 }

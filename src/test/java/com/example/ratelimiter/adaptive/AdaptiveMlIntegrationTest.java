@@ -22,10 +22,14 @@ import org.junit.jupiter.api.Test;
 import com.example.ratelimiter.adaptive.client.AnomalyServiceClient;
 import com.example.ratelimiter.adaptive.integration.AdaptiveEvaluationScheduler;
 import com.example.ratelimiter.adaptive.mapping.MetricsToFeaturesMapper;
+import com.example.ratelimiter.adaptive.store.AdaptiveLimitStore;
+import com.example.ratelimiter.adaptive.store.InMemoryAdaptiveLimitStore;
 import com.example.ratelimiter.observability.MlEvaluationTracker;
 import com.example.ratelimiter.monitoring.CompletedWindowStore;
+import com.example.ratelimiter.monitoring.InMemoryCompletedWindowStore;
 import com.example.ratelimiter.monitoring.TrafficMetricsDto;
 import com.example.ratelimiter.ratelimit.DynamicRateLimiter;
+import com.example.ratelimiter.ratelimit.store.InMemoryCounterStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
@@ -86,8 +90,10 @@ class AdaptiveMlIntegrationTest {
         integrationProperties.setCooldownSeconds(0);
 
         clock = new TestClock(Instant.parse("2026-11-04T00:00:00Z"));
-        limiter = new DynamicRateLimiter(5, 1, 50, RATE_LIMIT_WINDOW, clock);
-        AdaptiveDecisionEngine engine = new AdaptiveDecisionEngine(engineProperties, clock);
+        AdaptiveLimitStore sharedStore = new InMemoryAdaptiveLimitStore(5, 1, 50);
+        limiter = new DynamicRateLimiter(1, 50, RATE_LIMIT_WINDOW, clock,
+                new InMemoryCounterStore(), sharedStore);
+        AdaptiveDecisionEngine engine = new AdaptiveDecisionEngine(engineProperties, clock, sharedStore);
         advisor = new AdaptiveLimitAdvisor(engine, limiter, integrationProperties, clock);
 
         MlServiceProperties mlProperties = new MlServiceProperties();
@@ -100,7 +106,7 @@ class AdaptiveMlIntegrationTest {
         AnomalyAssessmentProvider provider = new HttpAnomalyAssessmentProvider(
                 client, new MetricsToFeaturesMapper(), new MlEvaluationTracker(clock));
 
-        completedWindowStore = new CompletedWindowStore();
+        completedWindowStore = new InMemoryCompletedWindowStore();
         scheduler = new AdaptiveEvaluationScheduler(completedWindowStore, provider, advisor);
     }
 

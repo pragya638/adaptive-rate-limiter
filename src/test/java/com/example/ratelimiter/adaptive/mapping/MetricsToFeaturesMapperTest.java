@@ -109,4 +109,17 @@ class MetricsToFeaturesMapperTest {
     void nullAssessmentReturnsNull() {
         assertThat(mapper.toRequest(null)).isNull();
     }
+
+    @Test
+    void lowAbsoluteRateWithDecayedEwmaAmplifiesBurstRatio() {
+        TrafficAssessment traffic = new TrafficAssessment(
+                0.10001, 0.0369955, 0.0, 100L, 100L, 0L, 3L, 0.0, 17L, 30.0);
+
+        TrafficFeaturesRequest request = mapper.toRequest(traffic);
+
+        assertThat(request.getRequestRate()).isEqualTo(3.0 / 30.0);
+        assertThat(request.getRequestCount()).isEqualTo(3L);
+        assertThat(request.getErrorRate()).isZero();
+        assertThat(request.getBurstRatio()).isCloseTo(2.703, org.assertj.core.data.Offset.offset(0.01));
+    }
 }

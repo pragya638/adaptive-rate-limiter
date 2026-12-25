@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -30,15 +31,23 @@ import com.example.ratelimiter.adaptive.AnomalyAssessment;
 import com.example.ratelimiter.adaptive.AnomalyAssessmentProvider;
 import com.example.ratelimiter.adaptive.TrafficAssessment;
 import com.example.ratelimiter.adaptive.lock.NoopAdaptiveEvaluationLock;
+import com.example.ratelimiter.adaptive.mapping.MetricsToFeaturesMapper;
+import com.example.ratelimiter.adaptive.store.AdaptiveLimitStore;
+import com.example.ratelimiter.adaptive.store.AdaptiveStatusSnapshot;
+import com.example.ratelimiter.adaptive.store.AdaptiveStatusStore;
+import com.example.ratelimiter.adaptive.store.InMemoryAdaptiveLimitStore;
 import com.example.ratelimiter.history.DashboardHistoryProperties;
 import com.example.ratelimiter.history.DashboardHistoryService;
 import com.example.ratelimiter.history.DashboardHistoryStore;
+import com.example.ratelimiter.history.InMemoryDashboardHistoryStore;
 import com.example.ratelimiter.monitoring.CompletedWindowStore;
+import com.example.ratelimiter.monitoring.InMemoryCompletedWindowStore;
 import com.example.ratelimiter.monitoring.MonitoringProperties;
 import com.example.ratelimiter.monitoring.MonitoringService;
 import com.example.ratelimiter.monitoring.TrafficMetrics;
 import com.example.ratelimiter.monitoring.TrafficMetricsDto;
 import com.example.ratelimiter.ratelimit.DynamicRateLimiter;
+import com.example.ratelimiter.ratelimit.store.InMemoryCounterStore;
 
 class AdaptiveEvaluationSchedulerTest {
 
@@ -63,15 +72,17 @@ class AdaptiveEvaluationSchedulerTest {
         integrationProperties.setCooldownSeconds(0);
 
         Clock clock = Clock.fixed(Instant.parse("2026-11-04T00:00:00Z"), ZoneOffset.UTC);
-        limiter = new DynamicRateLimiter(100, 1, 1000, Duration.ofSeconds(30), clock);
-        AdaptiveDecisionEngine engine = new AdaptiveDecisionEngine(engineProperties, clock);
+        AdaptiveLimitStore sharedStore = new InMemoryAdaptiveLimitStore(100, 1, 1000);
+        limiter = new DynamicRateLimiter(1, 1000, Duration.ofSeconds(30), clock,
+                new InMemoryCounterStore(), sharedStore);
+        AdaptiveDecisionEngine engine = new AdaptiveDecisionEngine(engineProperties, clock, sharedStore);
         AdaptiveLimitAdvisor advisor = new AdaptiveLimitAdvisor(engine, limiter, integrationProperties, clock);
 
-        completedWindowStore = new CompletedWindowStore();
+        completedWindowStore = new InMemoryCompletedWindowStore();
         anomalyProvider = mock(AnomalyAssessmentProvider.class);
         DashboardHistoryProperties historyProperties = new DashboardHistoryProperties();
         historyService = new DashboardHistoryService(
-                new DashboardHistoryStore(historyProperties), historyProperties, clock);
+                new InMemoryDashboardHistoryStore(historyProperties), historyProperties, clock);
 
         scheduler = new AdaptiveEvaluationScheduler(completedWindowStore, anomalyProvider, advisor,
                 new NoopAdaptiveEvaluationLock(), historyService);
@@ -348,6 +359,65 @@ class AdaptiveEvaluationSchedulerTest {
         assertThat(first.isAlive()).isFalse();
         assertThat(completedWindowStore.size()).isZero();
         verify(anomalyProvider, times(1)).assess(any());
+    }
+
+    @Test
+    @DisplayName("shared status is published after a successful ack with evaluator identity")
+    void sharedStatusPublishedAfterAck() {
+        AdaptiveStatusStore statusStore = mock(AdaptiveStatusStore.class);
+        AdaptiveEvaluationScheduler schedulerWithStatus = schedulerWithStatusStore(completedWindowStore, statusStore);
+        completedWindowStore.publish(metricsWithSequence(1L));
+        when(anomalyProvider.assess(any())).thenReturn(normalAssessment());
+
+        schedulerWithStatus.evaluate();
+
+        ArgumentCaptor<AdaptiveStatusSnapshot> captor = ArgumentCaptor.forClass(AdaptiveStatusSnapshot.class);
+        verify(statusStore).publishIfNewer(captor.capture());
+        AdaptiveStatusSnapshot published = captor.getValue();
+        assertThat(published.windowSequence()).isEqualTo(1L);
+        assertThat(published.evaluatorInstanceId()).isNotBlank();
+        assertThat(published.publishedAt()).isNotNull();
+        assertThat(published.lastDecision()).isNotNull();
+        assertThat(published.latestAnomaly()).isNotNull();
+        assertThat(published.latestTraffic()).isNotNull();
+        assertThat(published.latestFeatureVector()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("shared status is not published when the completed window ack fails")
+    void sharedStatusNotPublishedWhenAckFails() {
+        AdaptiveStatusStore statusStore = mock(AdaptiveStatusStore.class);
+        CompletedWindowStore failingStore = mock(CompletedWindowStore.class);
+        when(failingStore.peekFirst()).thenReturn(metricsWithSequence(2L));
+        when(failingStore.ack(any(), any())).thenReturn(false);
+        AdaptiveEvaluationScheduler schedulerWithStatus = schedulerWithStatusStore(failingStore, statusStore);
+        when(anomalyProvider.assess(any())).thenReturn(normalAssessment());
+
+        schedulerWithStatus.evaluate();
+
+        verify(statusStore, never()).publishIfNewer(any());
+    }
+
+    private AdaptiveEvaluationScheduler schedulerWithStatusStore(CompletedWindowStore store,
+            AdaptiveStatusStore statusStore) {
+        AdaptiveEngineProperties engineProperties = new AdaptiveEngineProperties();
+        engineProperties.setMinLimit(1);
+        engineProperties.setMaxLimit(1000);
+        engineProperties.setInitialLimit(100);
+        engineProperties.setIncreaseStep(10);
+        engineProperties.setDecreaseStep(10);
+        engineProperties.setAnomalyConfirmationWindows(1);
+        engineProperties.setGrowthConfirmationWindows(1);
+        AdaptiveIntegrationProperties integrationProperties = new AdaptiveIntegrationProperties();
+        integrationProperties.setCooldownSeconds(0);
+        Clock clock = Clock.fixed(Instant.parse("2026-11-04T00:00:00Z"), ZoneOffset.UTC);
+        AdaptiveLimitStore sharedStore = new InMemoryAdaptiveLimitStore(100, 1, 1000);
+        DynamicRateLimiter localLimiter = new DynamicRateLimiter(1, 1000, Duration.ofSeconds(30), clock,
+                new InMemoryCounterStore(), sharedStore);
+        AdaptiveDecisionEngine engine = new AdaptiveDecisionEngine(engineProperties, clock, sharedStore);
+        AdaptiveLimitAdvisor localAdvisor = new AdaptiveLimitAdvisor(engine, localLimiter, integrationProperties, clock);
+        return new AdaptiveEvaluationScheduler(store, anomalyProvider, localAdvisor,
+                new NoopAdaptiveEvaluationLock(), historyService, statusStore, new MetricsToFeaturesMapper());
     }
 
     private MonitoringService monitoringServiceFor(TrafficMetrics metrics) {

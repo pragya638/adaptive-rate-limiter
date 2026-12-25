@@ -12,7 +12,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.example.ratelimiter.adaptive.store.AdaptiveLimitStore;
+import com.example.ratelimiter.adaptive.store.InMemoryAdaptiveLimitStore;
 import com.example.ratelimiter.ratelimit.DynamicRateLimiter;
+import com.example.ratelimiter.ratelimit.store.InMemoryCounterStore;
 
 class AdaptiveLimitAdvisorTest {
 
@@ -43,8 +46,10 @@ class AdaptiveLimitAdvisorTest {
         integrationProperties.setCooldownSeconds(0);
 
         clock = new TestClock(Instant.parse("2026-11-04T00:00:00Z"));
-        limiter = new DynamicRateLimiter(100, 10, 1000, WINDOW, clock);
-        engine = new AdaptiveDecisionEngine(engineProperties, clock);
+        AdaptiveLimitStore sharedStore = new InMemoryAdaptiveLimitStore(100, 10, 1000);
+        limiter = new DynamicRateLimiter(10, 1000, WINDOW, clock,
+                new InMemoryCounterStore(), sharedStore);
+        engine = new AdaptiveDecisionEngine(engineProperties, clock, sharedStore);
         advisor = new AdaptiveLimitAdvisor(engine, limiter, integrationProperties, clock);
     }
 
@@ -84,9 +89,11 @@ class AdaptiveLimitAdvisorTest {
     @Test
     @DisplayName("the limiter never moves below its configured minimum")
     void limitRespectsMinimumBound() {
-        limiter = new DynamicRateLimiter(15, 10, 1000, WINDOW, clock);
+        AdaptiveLimitStore boundedStore = new InMemoryAdaptiveLimitStore(15, 10, 1000);
+        limiter = new DynamicRateLimiter(10, 1000, WINDOW, clock,
+                new InMemoryCounterStore(), boundedStore);
         engineProperties.setInitialLimit(15);
-        engine = new AdaptiveDecisionEngine(engineProperties, clock);
+        engine = new AdaptiveDecisionEngine(engineProperties, clock, boundedStore);
         advisor = new AdaptiveLimitAdvisor(engine, limiter, integrationProperties, clock);
 
         advisor.evaluateAndApply(normalTraffic(), anomalous());

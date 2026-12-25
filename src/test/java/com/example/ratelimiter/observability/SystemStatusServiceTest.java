@@ -97,7 +97,7 @@ class SystemStatusServiceTest {
         assertThat(status.store().verified()).isTrue();
         assertThat(status.store().status()).isEqualTo("ready");
         assertThat(status.store().fallbackMode()).isNull();
-        assertThat(status.monitoring().schedulerStatus()).isEqualTo("scheduled");
+        assertThat(status.monitoring().schedulerStatus()).isEqualTo("active");
         assertThat(status.monitoring().pendingWindows()).isEqualTo(2);
         assertThat(status.monitoring().observationIntervalSeconds()).isEqualTo(30.0);
         assertThat(status.monitoring().lastCompletedAt()).isEqualTo(Instant.parse("2026-01-01T10:00:30Z"));
@@ -107,6 +107,10 @@ class SystemStatusServiceTest {
         assertThat(status.ml().lastSuccessfulEvaluationAt()).isNull();
         assertThat(status.ml().lastFailureAt()).isNull();
         assertThat(status.adaptive()).isEqualTo(adaptiveStatus());
+        assertThat(status.modes()).isNotNull();
+        assertThat(status.modes().globalLimiterMode()).isEqualTo("ADAPTIVE");
+        assertThat(status.modes().globalAdaptiveConfigured()).isTrue();
+        assertThat(status.modes().modeSwitchNote()).contains("restart");
     }
 
     @Test
@@ -174,7 +178,11 @@ class SystemStatusServiceTest {
     void reportsRedisPingFailureAsDegraded() {
         rateLimitProperties.setStore(RateLimitProperties.StoreType.REDIS);
         RedisCounterStore redisStore = mock(RedisCounterStore.class);
-        when(redisStore.ping()).thenReturn(false);
+        Instant failureAt = Instant.parse("2026-01-01T10:00:00Z");
+        when(redisStore.pingIfStale()).thenReturn(false);
+        when(redisStore.isDegraded()).thenReturn(true);
+        when(redisStore.getLastFailureAt()).thenReturn(failureAt);
+        when(redisStore.getLastFailureDetail()).thenReturn("RedisConnectionFailureException");
         when(counterStoreProvider.getIfAvailable()).thenReturn(redisStore);
         mlServiceProperties.setEnabled(false);
 
@@ -185,7 +193,10 @@ class SystemStatusServiceTest {
         assertThat(status.store().available()).isFalse();
         assertThat(status.store().status()).isEqualTo("degraded");
         assertThat(status.store().fallbackMode()).isEqualTo("OPEN");
-        verify(redisStore).ping();
+        assertThat(status.store().degraded()).isTrue();
+        assertThat(status.store().lastFailureAt()).isEqualTo(failureAt);
+        assertThat(status.store().lastFailureDetail()).isEqualTo("RedisConnectionFailureException");
+        verify(redisStore).pingIfStale();
     }
 
     private AdaptiveStatusDto adaptiveStatus() {
