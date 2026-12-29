@@ -433,8 +433,9 @@ public class TrafficRunService {
         double nextEwma = prev <= 0.0 ? rate : (alpha * rate) + ((1 - alpha) * prev);
         ewma.set(nextEwma);
         double errorRate = total == 0 ? 0.0 : (double) errors / (double) total;
+        double rejectionRate = total == 0 ? 0.0 : (double) rejected / (double) total;
         TrafficAssessment assessment = new TrafficAssessment(rate, nextEwma, errorRate, (long) done, (long) allowed, (long) rejected,
-                (long) total, errorRate, (long) (done / Math.max(1, evalEvery)), 1.0);
+                (long) total, errorRate, (long) (done / Math.max(1, evalEvery)), 1.0, rejectionRate);
         AnomalyAssessment anomaly;
         try {
             anomaly = anomalyAssessmentProvider.assess(assessment);

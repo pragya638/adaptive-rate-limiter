@@ -65,7 +65,7 @@ export function ErrorRateChart({
             />
             <YAxis
               tickFormatter={(value) => formatPercent(Number(value), 1)}
-              width={54}
+              width={58} domain={[0, (max: number) => Math.max(0.01, max * 1.2)]}
               {...axisProps}
             />
             <Tooltip
@@ -77,7 +77,7 @@ export function ErrorRateChart({
             <Area
               type="monotone"
               dataKey="clientErrorRate"
-              name="Client error rate (window)"
+              name="Client/server error rate (window, excludes 429)"
               stroke={chartColors.amber}
               strokeWidth={2}
               fill="url(#clientErrorFill)"
@@ -88,7 +88,7 @@ export function ErrorRateChart({
             <Area
               type="monotone"
               dataKey="errorRate"
-              name="Cumulative error rate at window end"
+              name="Cumulative error rate (includes 429, at window end)"
               stroke={chartColors.violet}
               strokeWidth={2}
               strokeDasharray="5 3"

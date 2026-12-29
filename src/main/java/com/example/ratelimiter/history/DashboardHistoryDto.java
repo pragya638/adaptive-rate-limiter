@@ -30,7 +30,14 @@ public record DashboardHistoryDto(
             double clientErrorRate,
             double requestRate,
             double ewmaRequestRate,
-            double errorRate) {
+            double errorRate,
+            double windowRejectedRate) {
+        public TrafficRecord(long windowSequence, Instant windowStart, Instant windowEnd,
+                long requestCount, long allowedRequests, long rejectedRequests,
+                double clientErrorRate, double requestRate, double ewmaRequestRate, double errorRate) {
+            this(windowSequence, windowStart, windowEnd, requestCount, allowedRequests, rejectedRequests,
+                    clientErrorRate, requestRate, ewmaRequestRate, errorRate, 0.0);
+        }
     }
 
     public record AnomalyRecord(
@@ -65,7 +72,16 @@ public record DashboardHistoryDto(
             int proposedLimit,
             int appliedLimit,
             String reasonCode,
-            String explanation) {
+            String explanation,
+            Double anomalyScore,
+            Double currentRequestRate,
+            Double ewmaRequestRate) {
+        public DecisionRecord(long windowSequence, Instant evaluatedAt, String action,
+                int previousLimit, int proposedLimit, int appliedLimit,
+                String reasonCode, String explanation) {
+            this(windowSequence, evaluatedAt, action, previousLimit, proposedLimit, appliedLimit,
+                    reasonCode, explanation, null, null, null);
+        }
     }
 
     public record LimitRecord(

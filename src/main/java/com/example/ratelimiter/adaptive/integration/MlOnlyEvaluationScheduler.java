@@ -130,7 +130,8 @@ public class MlOnlyEvaluationScheduler implements CompletedWindowListener {
                 metrics.getWindowRequestCount(),
                 metrics.getClientErrorRate(),
                 metrics.getWindowSequence(),
-                metrics.getWindowDurationSeconds());
+                metrics.getWindowDurationSeconds(),
+                metrics.getWindowRejectedRate());
     }
 
     public long getLastProcessedWindowSequence() {

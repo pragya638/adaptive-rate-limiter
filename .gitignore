@@ -68,3 +68,6 @@ fix_tm.py
 
 # Local smoke/diagnostic reports
 smoke-report-*.txt
+
+# Local deployment secrets/overrides (machine-local)
+deploy/local/

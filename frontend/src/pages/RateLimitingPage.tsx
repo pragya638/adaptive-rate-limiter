@@ -15,7 +15,6 @@ import { apiErrorMessage } from "../api/client";
 import { LimitTimelineChart } from "../components/charts/LimitTimelineChart";
 import { DecisionSummaryCard } from "../components/dashboard/DecisionSummaryCard";
 import { HistoryNotice } from "../components/dashboard/HistoryNotice";
-import { RequestTester } from "../components/rate-limiting/RequestTester";
 import { StaleDataBanner } from "../components/dashboard/StaleDataBanner";
 import { Badge } from "../components/ui/Badge";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -196,10 +195,6 @@ export function RateLimitingPage() {
         </Notice>
       ) : null}
 
-      <RequestTester
-        currentLimit={status?.currentLimit}
-        onRunComplete={() => void metricsQuery.refetch()}
-      />
 
       {view === "STATIC" ? (
         <div className="space-y-4">

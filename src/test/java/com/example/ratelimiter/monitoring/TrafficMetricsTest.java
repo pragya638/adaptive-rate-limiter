@@ -32,7 +32,8 @@ class TrafficMetricsTest {
         assertEquals(2, metrics.getTotalRequests());
         assertEquals(1, metrics.getAllowedRequests());
         assertEquals(1, metrics.getRejectedByRateLimit());
-        assertEquals((1.0)/2.0, metrics.getErrorRate(), 1e-9);
+        assertEquals(0.0, metrics.getErrorRate(), 1e-9);
+        assertEquals((1.0)/2.0, metrics.getRejectedRate(), 1e-9);
     }
 
     @Test
@@ -107,7 +108,9 @@ class TrafficMetricsTest {
         assertEquals(2, metrics.getLastWindowRejectedByRateLimit());
         assertEquals(1, metrics.getLastWindowOtherErrorResponses());
         assertEquals(0.25, metrics.getLastWindowClientErrorRate(), 1e-9);
-        assertEquals(0.75, metrics.getErrorRate(), 1e-9);
+        assertEquals(0.5, metrics.getLastWindowRejectedRate(), 1e-9);
+        assertEquals(0.25, metrics.getErrorRate(), 1e-9);
+        assertEquals(0.5, metrics.getRejectedRate(), 1e-9);
         assertEquals(0.25, metrics.getClientErrorRate(), 1e-9);
     }
 

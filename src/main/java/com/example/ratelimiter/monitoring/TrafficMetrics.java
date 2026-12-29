@@ -161,12 +161,26 @@ public class TrafficMetrics {
     }
 
     public double getErrorRate() {
+        return getClientErrorRate();
+    }
+
+    public double getRejectedRate() {
         long total = totalRequests.get();
         if (total == 0) {
             return 0.0;
         }
-        double errors = (double) (rejectedByRateLimit.get() + otherErrorResponses.get());
-        double rate = errors / (double) total;
+        double rate = (double) rejectedByRateLimit.get() / (double) total;
+        if (rate < 0.0) rate = 0.0;
+        if (rate > 1.0) rate = 1.0;
+        return rate;
+    }
+
+    public double getLastWindowRejectedRate() {
+        long total = lastWindowRequests.get();
+        if (total == 0) {
+            return 0.0;
+        }
+        double rate = (double) lastWindowRejectedByRateLimit.get() / (double) total;
         if (rate < 0.0) rate = 0.0;
         if (rate > 1.0) rate = 1.0;
         return rate;

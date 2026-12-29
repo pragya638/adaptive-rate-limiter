@@ -7,6 +7,11 @@ const decimalFormatter = new Intl.NumberFormat(undefined, {
   maximumFractionDigits: 2,
 });
 
+const scoreFormatter = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 3,
+});
+
 const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
   month: "short",
@@ -36,6 +41,13 @@ export function formatDecimal(value: number | null | undefined): string {
     return EMPTY_VALUE;
   }
   return decimalFormatter.format(value);
+}
+
+export function formatScore(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return EMPTY_VALUE;
+  }
+  return scoreFormatter.format(value);
 }
 
 export function formatRate(value: number | null | undefined): string {

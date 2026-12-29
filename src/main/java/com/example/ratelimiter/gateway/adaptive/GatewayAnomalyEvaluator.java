@@ -17,7 +17,8 @@ import com.example.ratelimiter.gateway.telemetry.GatewayTelemetry;
  *
  * <p>Once per observation interval it builds a feature vector from the real
  * gateway traffic observed for each tracked target (request rate, error rate,
- * burst ratio and request count), asks the Python service for a prediction, and
+ * burst ratio, request count and rejection rate), asks the Python service for a
+ * prediction, and
  * — when traffic is classified as anomalous — reduces the target's effective
  * limit through {@link GatewayAdaptiveLimiter#applyAnomalyDecrease}. This is
  * what makes the ML result actually influence rate limiting instead of merely
@@ -72,7 +73,8 @@ public class GatewayAnomalyEvaluator {
                     windowRequests,
                     errorRate,
                     null,
-                    windowSeconds);
+                    windowSeconds,
+                    target.windowRejectionRate());
             AnomalyAssessment result = anomalyProvider.assess(assessment);
             if (result == null || !result.isAvailable()) {
                 continue;

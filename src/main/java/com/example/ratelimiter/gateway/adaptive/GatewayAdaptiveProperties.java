@@ -14,9 +14,9 @@ import jakarta.validation.constraints.NotNull;
 /**
  * Configuration for the gateway-specific adaptive limiter.
  *
- * <p>The EWMA trend controller always keeps the effective limit inside the
- * configured safety envelope and below the target's statically configured
- * ceiling. When {@code ml-enabled} is set, each completed observation window is
+ * <p>The EWMA trend controller keeps the effective limit inside the configured
+ * safety envelope, starting from each target's configured limit and allowed to
+ * rise up to {@code max-limit}. When {@code ml-enabled} is set, each completed observation window is
  * additionally scored by the shared Isolation Forest ML service, and a positive
  * anomaly classification can reduce the effective limit through the same
  * CAS-backed store. With ML disabled the controller behaves exactly as before.

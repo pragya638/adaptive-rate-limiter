@@ -205,6 +205,7 @@ public class ApiGatewayFilter extends OncePerRequestFilter {
                         "Rate-limit store is unavailable; request rejected by the configured failure mode.");
                 return;
             }
+            gatewayAdaptiveLimiter.recordRejection(plan.targetId());
             trafficMetrics.recordRejectedByRateLimit();
             response.setHeader(HEADER_GATEWAY_ERROR, "gateway-rate-limited");
             writeError(request, response, HttpStatus.TOO_MANY_REQUESTS,

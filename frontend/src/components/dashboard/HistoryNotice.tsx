@@ -1,5 +1,5 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { History, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 
 import { apiErrorMessage } from "../../api/client";
 import type { DashboardHistory } from "../../api/types";
@@ -41,25 +41,5 @@ export function HistoryNotice({
     );
   }
 
-  const history = historyQuery.data;
-  const storage =
-    history.storage === "MEMORY" ? "backend memory" : history.storage;
-  const retention = history.survivesRestart
-    ? "It survives backend restarts."
-    : "It resets when the backend restarts.";
-
-  return (
-    <div className="flex gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs leading-5 text-slate-500">
-      <History
-        aria-hidden="true"
-        className="mt-0.5 h-4 w-4 shrink-0 text-slate-400"
-      />
-      <p>
-        <span className="font-semibold text-slate-700">Server history.</span>{" "}
-        The backend retains the latest {history.maxRecords} observations per
-        series in {storage}. It survives dashboard reloads while the backend
-        runs. {retention}
-      </p>
-    </div>
-  );
+  return null;
 }

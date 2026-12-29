@@ -32,6 +32,26 @@ class GatewayRequestBuilderTest {
     }
 
     @Test
+    void filterResponseHeadersDropsUpstreamRateLimitHeadersAndRetryAfter() {
+        Map<String, List<String>> upstream = new LinkedHashMap<>();
+        upstream.put("x-ratelimit-limit", List.of("3600000"));
+        upstream.put("X-RateLimit-Remaining", List.of("3599999"));
+        upstream.put("x-ratelimit-reset", List.of("1790812826"));
+        upstream.put("X-RateLimit-Upstream-Variant", List.of("variant"));
+        upstream.put("Retry-After", List.of("7"));
+        upstream.put("content-type", List.of("application/json"));
+
+        Map<String, List<String>> filtered = GatewayRequestBuilder.filterResponseHeaders(upstream);
+
+        assertThat(filtered).doesNotContainKey("x-ratelimit-limit");
+        assertThat(filtered).doesNotContainKey("X-RateLimit-Remaining");
+        assertThat(filtered).doesNotContainKey("x-ratelimit-reset");
+        assertThat(filtered).doesNotContainKey("X-RateLimit-Upstream-Variant");
+        assertThat(filtered).doesNotContainKey("Retry-After");
+        assertThat(filtered).containsEntry("content-type", List.of("application/json"));
+    }
+
+    @Test
     void mergeRequestHeadersDropsCallerAcceptEncodingHeader() {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/gateway/34");
         request.addHeader("accept-encoding", "gzip, deflate, br, zstd");

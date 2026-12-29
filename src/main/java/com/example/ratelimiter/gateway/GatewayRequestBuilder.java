@@ -53,7 +53,8 @@ final class GatewayRequestBuilder {
             "trailer",
             "transfer-encoding",
             "upgrade",
-            "content-length");
+            "content-length",
+            "retry-after");
 
     /** Gateway-owned metadata headers; upstream must never be able to spoof these. */
     private static final Set<String> GATEWAY_OWNED_HEADERS = Set.of(
@@ -201,7 +202,7 @@ final class GatewayRequestBuilder {
             }
             String lower = header.getKey().toLowerCase(Locale.ROOT);
             if (lower.startsWith(":") || BLOCKED_RESPONSE_HEADERS.contains(lower) || GATEWAY_OWNED_HEADERS.contains(lower)
-                    || lower.startsWith("x-gateway-")) {
+                    || lower.startsWith("x-gateway-") || lower.startsWith("x-ratelimit-")) {
                 continue;
             }
             result.put(header.getKey(), List.copyOf(header.getValue()));

@@ -4,7 +4,7 @@ import type { AdaptiveStatus } from "../../api/types";
 import {
   EMPTY_VALUE,
   formatDateTime,
-  formatDecimal,
+  formatScore,
   titleCase,
 } from "../../lib/format";
 import { Badge } from "../ui/Badge";
@@ -21,7 +21,7 @@ export function AnomalySummaryCard({
   if (!status?.enabled) {
     return (
       <SectionCard
-        title="Latest anomaly assessment"
+        title="Latest anomaly assessment (global limiter)"
         description="Global limiter Isolation Forest output from the latest adaptive evaluation, separate from gateway target status."
       >
         <EmptyState
@@ -37,7 +37,7 @@ export function AnomalySummaryCard({
   if (!anomaly) {
     return (
       <SectionCard
-        title="Latest anomaly assessment"
+        title="Latest anomaly assessment (global limiter)"
         description="Global limiter Isolation Forest output from the latest adaptive evaluation, separate from gateway target status."
       >
         <EmptyState
@@ -53,7 +53,7 @@ export function AnomalySummaryCard({
   if (!anomaly.available) {
     return (
       <SectionCard
-        title="Latest anomaly assessment"
+        title="Latest anomaly assessment (global limiter)"
         description="Global limiter Isolation Forest output from the latest adaptive evaluation, separate from gateway target status."
         actions={<Badge tone="warning" dot>ML unavailable</Badge>}
       >
@@ -71,8 +71,8 @@ export function AnomalySummaryCard({
 
   return (
     <SectionCard
-      title="Latest anomaly assessment"
-      description="Isolation Forest output from the latest adaptive evaluation."
+      title="Latest anomaly assessment (global limiter)"
+      description="Global limiter Isolation Forest output from the latest adaptive evaluation. Separate from per-target gateway assessment below."
       actions={
         <Badge tone={isAnomaly ? "danger" : "success"} dot>
           {isAnomaly ? "Anomaly" : "Normal"}
@@ -103,7 +103,7 @@ export function AnomalySummaryCard({
           <div>
             <dt className="text-xs font-medium text-slate-500">Anomaly score</dt>
             <dd className="mt-0.5 font-mono font-semibold text-slate-900">
-              {formatDecimal(anomaly.anomalyScore)}
+              {formatScore(anomaly.anomalyScore)}
             </dd>
           </div>
           <div>

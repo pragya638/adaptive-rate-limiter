@@ -84,7 +84,8 @@ class MonitoringServiceTest {
         assertEquals(1, dto.getWindowAllowedRequests());
         assertEquals(1, dto.getWindowRejectedRequests());
         assertEquals(0.5, dto.getClientErrorRate(), 1e-9);
-        assertEquals(1.0, dto.getErrorRate(), 1e-9);
+        assertEquals(0.5, dto.getErrorRate(), 1e-9);
+        assertEquals(0.5, dto.getRejectedRate(), 1e-9);
     }
 
     @Test

@@ -1,8 +1,11 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DashboardData } from "../hooks/useDashboardData";
 import {
+  decisionLogFixture,
+  demoSceneFixture,
   gatewayAdaptiveFixture,
   historyFixture,
   metricsFixture,
@@ -13,7 +16,9 @@ vi.mock("../hooks/useDashboardData", () => ({
   POLLING: {
     metricsMs: 5_000,
     statusMs: 5_000,
-    gatewayAdaptiveMs: 10_000,
+    gatewayAdaptiveMs: 3_000,
+    decisionLogMs: 3_000,
+    demoSceneMs: 3_000,
     systemStatusMs: 10_000,
     historyMs: 10_000,
     healthMs: 10_000,
@@ -51,6 +56,8 @@ function dashboardData(
     metricsQuery: queryResult(metricsFixture()),
     statusQuery: queryResult(statusFixture()),
     gatewayAdaptiveQuery: queryResult(gatewayAdaptiveFixture()),
+    decisionLogQuery: queryResult(decisionLogFixture()),
+    demoSceneQuery: queryResult(demoSceneFixture()),
     historyQuery: queryResult(historyFixture()),
     healthQuery: queryResult(undefined),
     trafficHistory: [],
@@ -61,32 +68,43 @@ function dashboardData(
   } as unknown as DashboardData;
 }
 
+function renderOverview() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <OverviewPage />
+    </QueryClientProvider>,
+  );
+}
+
 describe("OverviewPage", () => {
   beforeEach(() => {
     mockedUseDashboardData.mockReset();
   });
 
-  it("shows global and gateway limits separately with the latest backend decision", () => {
+  it("shows the clean target name, big limit, ML badge, rates, live counts and persisted decisions", () => {
     mockedUseDashboardData.mockReturnValue(dashboardData());
 
-    render(<OverviewPage />);
+    renderOverview();
 
-    expect(screen.getByText("Global adaptive limit")).toBeInTheDocument();
-    expect(screen.getByText("40 / window")).toBeInTheDocument();
-    expect(screen.getByText("Gateway adaptive status")).toBeInTheDocument();
-    expect(screen.getByText(/Gateway effective limit/)).toBeInTheDocument();
-    expect(screen.getByText("Initial / static limit")).toBeInTheDocument();
-    expect(screen.getByText("Latest gateway adaptive decision")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Traffic stayed calm below the target range for the recovery window.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("0.55")).toBeInTheDocument();
-    expect(screen.getByText("Falling")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Orders API" })).toBeInTheDocument();
+    expect(screen.getByTestId("current-limit")).toHaveTextContent("5");
+    expect(screen.getByTestId("ml-score")).toHaveTextContent("0.55");
+    expect(screen.getByTestId("current-rps")).toHaveTextContent("0.07 req/s");
+    expect(screen.getByTestId("ewma-rps")).toHaveTextContent("0.02 req/s");
+    expect(screen.getByText(/Base limit/)).toBeInTheDocument();
+    expect(screen.getByText("Normal traffic")).toBeInTheDocument();
+    expect(screen.getByText("Legit burst (low error)")).toBeInTheDocument();
+    expect(screen.getByText("Flood attack")).toBeInTheDocument();
+    expect(screen.getByText("Idle / recovery")).toBeInTheDocument();
+    expect(screen.getAllByText("Limit should stay or rise; ML: normal")).toHaveLength(2);
+    expect(screen.getByText("Recent decisions")).toBeInTheDocument();
+    expect(screen.getByText("Idle window: limit returns toward initial limit")).toBeInTheDocument();
+    expect(screen.getByText("mobile-app")).toBeInTheDocument();
+    expect(screen.getByText("suspicious-client")).toBeInTheDocument();
   });
 
-  it("keeps the overview available when the gateway adaptive endpoint fails", () => {
+  it("keeps the demo dashboard available when the gateway adaptive endpoint fails", () => {
     mockedUseDashboardData.mockReturnValue(
       dashboardData({
         gatewayAdaptiveQuery: queryResult(undefined, {
@@ -96,12 +114,8 @@ describe("OverviewPage", () => {
       }),
     );
 
-    render(<OverviewPage />);
+    renderOverview();
 
-    expect(
-      screen.getByText("Gateway adaptive status unavailable"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Global adaptive limit")).toBeInTheDocument();
-    expect(screen.getByText("Traffic rate")).toBeInTheDocument();
+    expect(screen.getByText("Backend offline")).toBeInTheDocument();
   });
 });

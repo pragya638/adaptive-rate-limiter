@@ -50,6 +50,13 @@ public class MetricsToFeaturesMapper {
         if (requestCount < 0) {
             requestCount = 0L;
         }
+        double rejectionRate = traffic.getRejectionRate() == null ? 0.0 : traffic.getRejectionRate();
+        if (Double.isNaN(rejectionRate) || Double.isInfinite(rejectionRate) || rejectionRate < 0.0) {
+            rejectionRate = 0.0;
+        }
+        if (rejectionRate > 1.0) {
+            rejectionRate = 1.0;
+        }
         double burstRatio;
         if (ewma > 0.0) {
             burstRatio = requestRate / ewma;
@@ -62,6 +69,6 @@ public class MetricsToFeaturesMapper {
         if (Double.isNaN(burstRatio) || Double.isInfinite(burstRatio) || burstRatio < 0.0) {
             burstRatio = 0.0;
         }
-        return new TrafficFeaturesRequest(requestRate, errorRate, burstRatio, requestCount);
+        return new TrafficFeaturesRequest(requestRate, errorRate, burstRatio, requestCount, rejectionRate);
     }
 }

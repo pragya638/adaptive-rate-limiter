@@ -44,7 +44,7 @@ class MetricsToFeaturesMapperTest {
         // Same fixture as SHARED_WINDOW_CONTRACT in ml-service/tests/conftest.py:
         // 25 requests over a 50s window, 5 errors (0.2), baseline 10 req/s.
         TrafficAssessment traffic = new TrafficAssessment(
-                999.0, 10.0, 0.9, 999L, 900L, 99L, 25L, 0.2, 42L, 50.0);
+                999.0, 10.0, 0.9, 999L, 900L, 99L, 25L, 0.2, 42L, 50.0, 0.0);
 
         TrafficFeaturesRequest request = mapper.toRequest(traffic);
 
@@ -52,6 +52,20 @@ class MetricsToFeaturesMapperTest {
         assertThat(request.getErrorRate()).isEqualTo(0.2);
         assertThat(request.getBurstRatio()).isEqualTo(0.05);
         assertThat(request.getRequestCount()).isEqualTo(25L);
+        assertThat(request.getRejectionRate()).isEqualTo(0.0);
+    }
+
+    @Test
+    void carriesRejectionRateSeparatelyFromErrorRate() {
+        // 100 requests, 40 rejected (429), 6 server errors in forwarded 60.
+        TrafficAssessment traffic = new TrafficAssessment(
+                3.3333, 2.0, 0.46, 1000L, 940L, 60L, 100L, 0.1, 9L, 30.0, 0.4);
+
+        TrafficFeaturesRequest request = mapper.toRequest(traffic);
+
+        assertThat(request.getRequestCount()).isEqualTo(100L);
+        assertThat(request.getErrorRate()).isEqualTo(0.1);
+        assertThat(request.getRejectionRate()).isEqualTo(0.4);
     }
 
     @Test

@@ -116,6 +116,20 @@ class RedisTargetQuotaStoreIntegrationTest {
     }
 
     @Test
+    void effectiveLimitCanExceedTheConfiguredTargetMaximumAcrossInstances() {
+        TargetLimitConfig config = new TargetLimitConfig(
+                TargetLimitAlgorithm.FIXED_WINDOW, 5, 60, 10);
+
+        assertThat(instanceA.tryAcquire(TARGET_ID, "client", config, 8).allowed()).isTrue();
+        assertThat(instanceB.tryAcquire(TARGET_ID, "client", config, 8).allowed()).isTrue();
+        assertThat(instanceA.tryAcquire(TARGET_ID, "client", config, 8).limit()).isEqualTo(8);
+        for (int i = 0; i < 5; i++) {
+            assertThat(instanceB.tryAcquire(TARGET_ID, "client", config, 8).allowed()).isTrue();
+        }
+        assertThat(instanceA.tryAcquire(TARGET_ID, "client", config, 8).allowed()).isFalse();
+    }
+
+    @Test
     void slidingAndTokenBucketScriptsUseTheSameSharedQuota() {
         TargetLimitConfig sliding = new TargetLimitConfig(
                 TargetLimitAlgorithm.SLIDING_WINDOW, 2, 60, 2);

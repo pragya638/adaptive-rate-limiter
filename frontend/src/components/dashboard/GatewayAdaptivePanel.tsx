@@ -9,8 +9,8 @@ import type {
 import {
   EMPTY_VALUE,
   formatDateTime,
-  formatDecimal,
   formatInteger,
+  formatScore,
   titleCase,
 } from "../../lib/format";
 import { Badge, type BadgeTone } from "../ui/Badge";
@@ -205,7 +205,7 @@ export function GatewayAdaptiveSummaryCard({
                   Latest target ML score
                 </dt>
                 <dd className="mt-0.5 font-mono font-semibold text-slate-900">
-                  {formatDecimal(target.anomalyScore)}
+                  {formatScore(target.anomalyScore)}
                 </dd>
               </div>
               <div>
@@ -267,7 +267,7 @@ export function GatewayAnomalyCard({
   return (
     <SectionCard
       title="Gateway target anomaly assessment"
-      description={`Isolation Forest result for gateway target #${formatInteger(target.targetId)}, separate from the global limiter assessment.`}
+      description={`Per-target Isolation Forest result for gateway target #${formatInteger(target.targetId)}, evaluated ${formatDateTime(target.lastEvaluatedAt)}. Separate from the global limiter assessment; stale scores are not cleared when traffic is idle.`}
       actions={
         <Badge tone={target.anomaly ? "danger" : "success"} dot>
           {target.anomaly ? "Anomaly" : titleCase(target.anomalyPrediction) || "Normal"}
@@ -292,7 +292,7 @@ export function GatewayAnomalyCard({
         <div>
           <dt className="text-xs font-medium text-slate-500">Anomaly score</dt>
           <dd className="mt-0.5 font-mono font-semibold text-slate-900">
-            {formatDecimal(target.anomalyScore)}
+            {formatScore(target.anomalyScore)}
           </dd>
         </div>
         <div>
@@ -332,8 +332,9 @@ export function GatewayAnomalyCard({
           </div>
         )}
         <p className="mt-3 text-[11px] leading-5 text-slate-400">
-          Shown only when the backend classifies a decision as ANOMALY. Other
-          assessments are not treated as proof that a limit changed.
+          Per-target assessment (may differ from the global limiter). Shown only
+          when the backend classifies a decision as ANOMALY. Other assessments
+          are not treated as proof that a limit changed.
         </p>
       </div>
 
@@ -356,10 +357,11 @@ export function GatewayAnomalyCard({
           </div>
           <div>
             <dt className="font-medium text-slate-500">
-              Consecutive normal windows
+              Consecutive calm windows
             </dt>
             <dd className="mt-0.5 font-mono font-semibold text-slate-900">
               {formatInteger(target.consecutiveNormalWindows)}
+              <span className="ml-1 font-sans text-[11px] font-normal text-slate-500">(recovery-growth counter)</span>
             </dd>
           </div>
           <div>
@@ -370,8 +372,11 @@ export function GatewayAnomalyCard({
           </div>
         </dl>
         <p className="mt-3 text-[11px] leading-5 text-slate-400">
-          Backend-reported target state. Calm/recovery decisions are listed in
-          the recent gateway decisions table below.
+          Backend-reported target state. The consecutive calm counter tracks
+          sustained low-error windows with meaningful traffic used for gradual
+          limit growth; it resets to 0 on idle or spiky windows, so 0 does not
+          imply an ML "Normal" assessment is missing. Calm/recovery decisions
+          are listed in the recent gateway decisions table below.
         </p>
       </div>
     </SectionCard>

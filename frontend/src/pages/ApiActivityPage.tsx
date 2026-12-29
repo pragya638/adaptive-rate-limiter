@@ -34,7 +34,7 @@ const PAGE_SIZE = 25;
 
 export function ApiActivityPage() {
   const [page, setPage] = useState(0);
-  const { metricsQuery, statusQuery } = useDashboardData();
+  const { metricsQuery } = useDashboardData();
   const telemetryQuery = useQuery({
     queryKey: ["gateway-telemetry"],
     queryFn: ({ signal }) => api.gatewayTelemetry(signal),
@@ -159,10 +159,7 @@ export function ApiActivityPage() {
         </div>
       ) : null}
 
-      <RequestTester
-        currentLimit={statusQuery.data?.currentLimit}
-        onRunComplete={refetchAll}
-      />
+      <RequestTester onRunComplete={refetchAll} />
 
       <SectionCard
         title="Recent gateway requests"

@@ -14,6 +14,7 @@ from app.detector import (
     ModelNotFittedError,
     compute_burst_ratio,
     compute_error_rate,
+    compute_rejection_rate,
     compute_request_rate,
     derive_features,
 )
@@ -70,8 +71,9 @@ def test_synthetic_data_is_deterministic_and_well_formed() -> None:
     assert first.shape == (500, len(FEATURE_NAMES))
     assert np.array_equal(first, second)
     assert np.all(first >= 0.0)
-    # error_rate column must stay a valid proportion.
+    # error_rate and rejection_rate columns must stay valid proportions.
     assert np.all((first[:, 1] >= 0.0) & (first[:, 1] <= 1.0))
+    assert np.all((first[:, 4] >= 0.0) & (first[:, 4] <= 1.0))
     # Quiet windows are part of the normal distribution.
     assert np.min(first[:, 0]) < 1.0
     assert np.any(first[:, 3] == 0.0)
@@ -115,6 +117,7 @@ def test_derive_features_matches_shared_cross_language_contract() -> None:
     assert features.request_rate == pytest.approx(contract["expected_request_rate"])
     assert features.error_rate == pytest.approx(contract["expected_error_rate"])
     assert features.burst_ratio == pytest.approx(contract["expected_burst_ratio"])
+    assert features.rejection_rate == pytest.approx(contract["expected_rejection_rate"])
 
 
 def test_synthetic_feature_contract_handles_idle_windows() -> None:
@@ -125,6 +128,7 @@ def test_synthetic_feature_contract_handles_idle_windows() -> None:
     # No requests -> no errors and no burst.
     assert np.all(data[idle_rows, 1] == 0.0)
     assert np.all(data[idle_rows, 2] == 0.0)
+    assert np.all(data[idle_rows, 4] == 0.0)
 
 
 def test_inference_feature_contract_matches_training_semantics() -> None:
@@ -135,6 +139,7 @@ def test_inference_feature_contract_matches_training_semantics() -> None:
         error_rate=compute_error_rate(5, request_count),
         burst_ratio=compute_burst_ratio(25.0, 20.0),
         request_count=request_count,
+        rejection_rate=compute_rejection_rate(10, request_count),
     )
 
     vector = features.to_vector()
@@ -142,6 +147,7 @@ def test_inference_feature_contract_matches_training_semantics() -> None:
     assert vector[1] == pytest.approx(0.04)
     assert vector[2] == pytest.approx(1.25)
     assert vector[3] == pytest.approx(125.0)
+    assert vector[4] == pytest.approx(10.0 / 125.0)
 
 
 def test_fit_accepts_explicit_samples_and_validates_shape() -> None:
@@ -261,6 +267,7 @@ def test_info_reports_documented_fields() -> None:
         {**NORMAL_SAMPLE, "request_rate": -1.0},
         {**NORMAL_SAMPLE, "burst_ratio": -0.5},
         {**NORMAL_SAMPLE, "request_count": -3},
+        {**NORMAL_SAMPLE, "rejection_rate": -0.1},
     ],
 )
 def test_negative_values_are_rejected(payload: dict) -> None:
@@ -274,12 +281,18 @@ def test_error_rate_outside_unit_range_is_rejected(error_rate: float) -> None:
         TrafficFeatures(**{**NORMAL_SAMPLE, "error_rate": error_rate})
 
 
+@pytest.mark.parametrize("rejection_rate", [-0.01, 1.01, 2.0])
+def test_rejection_rate_outside_unit_range_is_rejected(rejection_rate: float) -> None:
+    with pytest.raises(ValidationError):
+        TrafficFeatures(**{**NORMAL_SAMPLE, "rejection_rate": rejection_rate})
+
+
 def test_unknown_extra_fields_are_rejected() -> None:
     with pytest.raises(ValidationError):
         TrafficFeatures(**{**NORMAL_SAMPLE, "unexpected": 1})
 
 
-@pytest.mark.parametrize("field", ["request_rate", "burst_ratio"])
+@pytest.mark.parametrize("field", ["request_rate", "burst_ratio", "rejection_rate"])
 @pytest.mark.parametrize("value", [float("inf"), float("nan")])
 def test_non_finite_float_features_are_rejected(field: str, value: float) -> None:
     with pytest.raises(ValidationError):
@@ -318,6 +331,16 @@ def test_compute_error_rate_basic_and_zero_total() -> None:
 def test_compute_error_rate_rejects_more_errors_than_requests() -> None:
     with pytest.raises(ValueError):
         compute_error_rate(10, 5)
+
+
+def test_compute_rejection_rate_basic_and_zero_total() -> None:
+    assert compute_rejection_rate(15, 100) == pytest.approx(0.15)
+    assert compute_rejection_rate(0, 0) == pytest.approx(0.0)
+
+
+def test_compute_rejection_rate_rejects_more_rejections_than_requests() -> None:
+    with pytest.raises(ValueError):
+        compute_rejection_rate(10, 5)
 
 
 def test_compute_burst_ratio_normal_case() -> None:

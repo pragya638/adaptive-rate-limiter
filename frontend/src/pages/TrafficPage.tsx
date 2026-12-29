@@ -170,7 +170,7 @@ export function TrafficPage() {
 
         <SectionCard
           title="Error-rate trends"
-          description="Per-window client error rate alongside the cumulative error rate at each window end."
+          description="Per-window client/server error rate (excludes 429) alongside cumulative error rate (includes 429) at each window end."
         >
           <ErrorRateChart
             data={trafficHistory}

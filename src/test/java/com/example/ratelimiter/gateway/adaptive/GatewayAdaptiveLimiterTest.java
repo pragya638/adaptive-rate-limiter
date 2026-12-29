@@ -78,7 +78,7 @@ class GatewayAdaptiveLimiterTest {
     }
 
     @Test
-    void initialLimitIsBoundedByTheTargetCeiling() {
+    void initialLimitStartsAtTargetLimitAndCanRiseToTheConfiguredMaximum() {
         MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
         GatewayAdaptiveProperties properties = properties();
         properties.setInitialLimit(50);
@@ -89,6 +89,31 @@ class GatewayAdaptiveLimiterTest {
         assertThat(target(limiter).configuredLimit()).isEqualTo(3);
         assertThat(target(limiter).currentLimit()).isEqualTo(3);
         assertThat(target(limiter).version()).isZero();
+    }
+
+    @Test
+    void adaptiveLimitCanRiseAboveTheConfiguredTargetLimit() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+        GatewayAdaptiveProperties properties = properties();
+        properties.setMaxLimit(100);
+        properties.setRecoveryWindows(1);
+        GatewayAdaptiveLimiter limiter = newLimiter(clock, properties);
+
+        assertThat(limiter.effectiveLimit(TARGET_ID, 3)).isEqualTo(3);
+        for (int i = 0; i < 10; i++) {
+            limiter.recordRequest(TARGET_ID, 3);
+        }
+        clock.advance(Duration.ofSeconds(1));
+        limiter.evaluateNow();
+        limiter.recordRequest(TARGET_ID, 3);
+        clock.advance(Duration.ofSeconds(1));
+        limiter.evaluateNow();
+
+        assertThat(target(limiter).currentLimit()).isEqualTo(5);
+        assertThat(limiter.effectiveLimit(TARGET_ID, 3)).isEqualTo(5);
+        assertThat(limiter.status().recentDecisions().get(0).newLimit()).isEqualTo(5);
+        assertThat(limiter.status().recentDecisions().get(0).ewmaRps()).isGreaterThan(0.0);
+        assertThat(limiter.status().recentDecisions().get(0).currentRps()).isEqualTo(1.0);
     }
 
     @Test
@@ -211,9 +236,132 @@ class GatewayAdaptiveLimiterTest {
         assertThat(decision.previousLimit()).isEqualTo(10);
         assertThat(decision.newLimit()).isEqualTo(5);
         assertThat(decision.trend()).isEqualTo("RISING");
-        assertThat(decision.reason()).contains("Rising traffic");
+        assertThat(decision.reason()).contains("Spike/flood traffic");
         assertThat(decision.currentRps()).isEqualTo(20.0);
         assertThat(decision.timestamp()).isNotNull();
+    }
+
+    @Test
+    void idleWindowsNeverIncreaseLimitAndReturnTowardBase() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+        GatewayAdaptiveProperties properties = properties();
+        properties.setObservationInterval(Duration.ofSeconds(30));
+        properties.setCooldown(Duration.ZERO);
+        properties.setMinLimit(15);
+        properties.setMaxLimit(120);
+        properties.setInitialLimit(60);
+        properties.setIncreaseStep(5);
+        properties.setRecoveryWindows(1);
+        GatewayAdaptiveLimiter limiter = newLimiter(clock, properties);
+
+        assertThat(limiter.effectiveLimit(TARGET_ID, 60)).isEqualTo(60);
+
+        // Raise above base with real meaningful calm traffic (rate drops vs EWMA).
+        record(limiter, 60, 60); // 2.0 rps
+        clock.advance(Duration.ofSeconds(30));
+        limiter.evaluateNow(); // initializes EWMA
+        record(limiter, 30, 60); // 1.0 rps, calm vs EWMA 2.0 and meaningful
+        clock.advance(Duration.ofSeconds(30));
+        limiter.evaluateNow();
+        int afterGrowth = target(limiter).currentLimit();
+        assertThat(afterGrowth).isEqualTo(65);
+
+        // Many idle windows: must never climb, must move toward base 60.
+        int previous = afterGrowth;
+        for (int i = 0; i < 20; i++) {
+            clock.advance(Duration.ofSeconds(30));
+            limiter.evaluateNow();
+            GatewayAdaptiveStatusDto.TargetStatus status = target(limiter);
+            assertThat(status.lastWindowRequests()).isZero();
+            assertThat(status.currentLimit()).isLessThanOrEqualTo(previous);
+            assertThat(status.currentLimit()).isLessThanOrEqualTo(60);
+            previous = status.currentLimit();
+        }
+        assertThat(target(limiter).currentLimit()).isEqualTo(60);
+    }
+
+    @Test
+    void idleWindowsRecoverTowardInitialLimitAfterDecrease() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+        GatewayAdaptiveProperties properties = properties();
+        properties.setObservationInterval(Duration.ofSeconds(30));
+        properties.setCooldown(Duration.ZERO);
+        properties.setMinLimit(15);
+        properties.setMaxLimit(120);
+        properties.setInitialLimit(60);
+        properties.setIncreaseStep(5);
+        properties.setDecreaseStep(15);
+        properties.setDecreaseFactor(0.25);
+        GatewayAdaptiveLimiter limiter = newLimiter(clock, properties);
+
+        assertThat(limiter.effectiveLimit(TARGET_ID, 60)).isEqualTo(60);
+        limiter.evaluateNow();
+        assertThat(limiter.applyAnomalyDecrease(TARGET_ID, 0.9, "anomaly")).isTrue();
+        assertThat(target(limiter).currentLimit()).isEqualTo(45);
+
+        for (int expected : new int[] {50, 55, 60}) {
+            clock.advance(Duration.ofSeconds(30));
+            limiter.evaluateNow();
+            GatewayAdaptiveStatusDto.TargetStatus status = target(limiter);
+            assertThat(status.currentLimit()).isEqualTo(expected);
+            assertThat(status.lastDecision()).isEqualTo("INCREASE_LIMIT");
+            assertThat(status.lastWindowRequests()).isZero();
+        }
+    }
+
+    @Test
+    void calmGrowthRequiresRealTrafficAndMeaningfulUtilisation() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+        GatewayAdaptiveProperties properties = properties();
+        properties.setObservationInterval(Duration.ofSeconds(30));
+        properties.setCooldown(Duration.ZERO);
+        properties.setMinLimit(15);
+        properties.setMaxLimit(120);
+        properties.setInitialLimit(60);
+        properties.setIncreaseStep(5);
+        properties.setRecoveryWindows(1);
+        GatewayAdaptiveLimiter limiter = newLimiter(clock, properties);
+
+        limiter.effectiveLimit(TARGET_ID, 60);
+        record(limiter, 30, 60); // establish baseline
+        clock.advance(Duration.ofSeconds(30));
+        limiter.evaluateNow();
+        int baseline = target(limiter).currentLimit();
+
+        // 1 request in 30s is real-but-tiny traffic: below meaningful utilisation.
+        limiter.recordRequest(TARGET_ID, 60);
+        clock.advance(Duration.ofSeconds(30));
+        limiter.evaluateNow();
+
+        GatewayAdaptiveStatusDto.TargetStatus status = target(limiter);
+        assertThat(status.lastWindowRequests()).isEqualTo(1);
+        assertThat(status.currentLimit()).isEqualTo(baseline);
+        assertThat(status.lastDecision()).isEqualTo("KEEP_LIMIT");
+    }
+
+    @Test
+    void rejectionRateIsTrackedSeparatelyFromErrorRate() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+        GatewayAdaptiveProperties properties = properties();
+        properties.setObservationInterval(Duration.ofSeconds(30));
+        GatewayAdaptiveLimiter limiter = newLimiter(clock, properties);
+
+        limiter.effectiveLimit(TARGET_ID, 60);
+        record(limiter, 10);
+        for (int i = 0; i < 4; i++) {
+            limiter.recordRejection(TARGET_ID);
+        }
+        for (int i = 0; i < 2; i++) {
+            limiter.recordOutcome(TARGET_ID, true);
+        }
+        clock.advance(Duration.ofSeconds(30));
+        limiter.evaluateNow();
+
+        GatewayAdaptiveStatusDto.TargetStatus status = target(limiter);
+        assertThat(status.lastWindowRequests()).isEqualTo(10);
+        assertThat(status.windowRejectionRate()).isCloseTo(0.4, org.assertj.core.data.Offset.offset(0.0001));
+        // 2 errors out of 6 forwarded (10 total - 4 rejected)
+        assertThat(status.windowErrorRate()).isCloseTo(2.0 / 6.0, org.assertj.core.data.Offset.offset(0.0001));
     }
 
     private static GatewayAdaptiveLimiter newLimiter(MutableClock clock, GatewayAdaptiveProperties properties) {
@@ -240,8 +388,12 @@ class GatewayAdaptiveLimiterTest {
     }
 
     private static void record(GatewayAdaptiveLimiter limiter, int requests) {
+        record(limiter, requests, 10);
+    }
+
+    private static void record(GatewayAdaptiveLimiter limiter, int requests, int configuredLimit) {
         for (int i = 0; i < requests; i++) {
-            limiter.recordRequest(TARGET_ID, 10);
+            limiter.recordRequest(TARGET_ID, configuredLimit);
         }
     }
 

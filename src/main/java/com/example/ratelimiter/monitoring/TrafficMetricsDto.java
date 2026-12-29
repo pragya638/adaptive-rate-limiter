@@ -29,6 +29,12 @@ public class TrafficMetricsDto {
     @JsonProperty("clientErrorRate")
     private double clientErrorRate;
 
+    @JsonProperty("rejectedRate")
+    private double rejectedRate;
+
+    @JsonProperty("windowRejectedRate")
+    private double windowRejectedRate;
+
     @JsonProperty("currentRequestRate")
     private double currentRequestRate;
 
@@ -114,6 +120,12 @@ public class TrafficMetricsDto {
 
     public double getClientErrorRate() { return clientErrorRate; }
     public void setClientErrorRate(double clientErrorRate) { this.clientErrorRate = clientErrorRate; }
+
+    public double getRejectedRate() { return rejectedRate; }
+    public void setRejectedRate(double rejectedRate) { this.rejectedRate = rejectedRate; }
+
+    public double getWindowRejectedRate() { return windowRejectedRate; }
+    public void setWindowRejectedRate(double windowRejectedRate) { this.windowRejectedRate = windowRejectedRate; }
 
     public double getCurrentRequestRate() { return currentRequestRate; }
     public void setCurrentRequestRate(double currentRequestRate) { this.currentRequestRate = currentRequestRate; }

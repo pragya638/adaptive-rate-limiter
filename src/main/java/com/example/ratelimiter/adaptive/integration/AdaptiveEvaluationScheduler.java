@@ -294,7 +294,8 @@ public class AdaptiveEvaluationScheduler implements CompletedWindowListener {
                 metrics.getWindowRequestCount(),
                 metrics.getClientErrorRate(),
                 metrics.getWindowSequence(),
-                metrics.getWindowDurationSeconds());
+                metrics.getWindowDurationSeconds(),
+                metrics.getWindowRejectedRate());
     }
 
     private PendingStatus evaluateWindow(TrafficMetricsDto metrics, long sequence) {

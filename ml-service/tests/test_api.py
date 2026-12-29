@@ -78,6 +78,7 @@ def test_detect_scores_unusual_traffic_more_anomalous(client) -> None:
         {**NORMAL_SAMPLE, "request_rate": -5.0},
         {**NORMAL_SAMPLE, "burst_ratio": -1.0},
         {**NORMAL_SAMPLE, "request_count": -1},
+        {**NORMAL_SAMPLE, "rejection_rate": -0.01},
     ],
 )
 def test_detect_rejects_negative_values(client, payload: dict) -> None:
@@ -92,6 +93,16 @@ def test_detect_rejects_negative_values(client, payload: dict) -> None:
 @pytest.mark.parametrize("error_rate", [-0.1, 1.5])
 def test_detect_rejects_error_rate_outside_range(client, error_rate: float) -> None:
     response = client.post("/detect", json={**NORMAL_SAMPLE, "error_rate": error_rate})
+
+    assert response.status_code == 422
+    assert response.json()["error"] == "validation_error"
+
+
+@pytest.mark.parametrize("rejection_rate", [-0.1, 1.5])
+def test_detect_rejects_rejection_rate_outside_range(client, rejection_rate: float) -> None:
+    response = client.post(
+        "/detect", json={**NORMAL_SAMPLE, "rejection_rate": rejection_rate}
+    )
 
     assert response.status_code == 422
     assert response.json()["error"] == "validation_error"
@@ -132,16 +143,18 @@ def test_detect_rejects_wrong_http_method(client) -> None:
 
 
 @pytest.mark.parametrize(
-    "field", ["request_rate", "burst_ratio", "error_rate", "request_count"]
+    "field",
+    ["request_rate", "burst_ratio", "error_rate", "request_count", "rejection_rate"],
 )
 @pytest.mark.parametrize("token", ["Infinity", "-Infinity", "NaN"])
 def test_detect_rejects_non_finite_numbers(client, field: str, token: str) -> None:
     # JSON parsers accept the bare Infinity/NaN literals, so build the body manually.
     base = {
-        "request_rate": "20.0",
+        "request_rate": "1.0",
         "error_rate": "0.02",
         "burst_ratio": "1.0",
-        "request_count": "20",
+        "request_count": "30",
+        "rejection_rate": "0.0",
     }
     base[field] = token
     raw = "{" + ",".join(f'"{key}":{value}' for key, value in base.items()) + "}"
@@ -171,6 +184,7 @@ def test_model_info_reports_expected_fields(client) -> None:
         "error_rate",
         "burst_ratio",
         "request_count",
+        "rejection_rate",
     ]
     assert body["observation_interval_seconds"] > 0
     assert body["is_fitted"] is True

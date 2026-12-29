@@ -222,7 +222,7 @@ public class MonitoringService {
         double intervalSeconds = measuredIntervalSeconds > 0.0
                 ? measuredIntervalSeconds
                 : configuredIntervalSeconds;
-        return new TrafficMetricsDto(
+        TrafficMetricsDto snapshot = new TrafficMetricsDto(
                 trafficMetrics.getTotalRequests(),
                 trafficMetrics.getAllowedRequests(),
                 trafficMetrics.getRejectedByRateLimit(),
@@ -239,6 +239,9 @@ public class MonitoringService {
                 trafficMetrics.getLastWindowEnd(),
                 intervalSeconds
         );
+        snapshot.setRejectedRate(trafficMetrics.getRejectedRate());
+        snapshot.setWindowRejectedRate(trafficMetrics.getLastWindowRejectedRate());
+        return snapshot;
     }
 
     public EwmaCalculator getEwmaCalculator() {

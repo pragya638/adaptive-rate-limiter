@@ -25,7 +25,7 @@ import { useFilteredHistory } from "../hooks/useHistoryRange";
 import { anomalyCsv } from "../lib/csv";
 import {
   formatDateTime,
-  formatDecimal,
+  formatDecimal, formatScore,
   formatInteger,
   titleCase,
 } from "../lib/format";
@@ -353,7 +353,7 @@ export function AnomaliesPage() {
                           )}
                         </td>
                         <td className="font-mono">
-                          {formatDecimal(assessment.anomalyScore)}
+                          {formatScore(assessment.anomalyScore)}
                         </td>
                         <td>{titleCase(assessment.prediction)}</td>
                         <td>{assessment.model ?? "-"}</td>

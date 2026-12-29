@@ -46,9 +46,8 @@ public class TargetRateLimiter {
 
     /**
      * Consumes one permit using an effective limit that may be lower or higher
-     * than the target's configured maximum (for example an EWMA adaptive limit).
-     * The effective limit is capped by the configured maximum and applied
-     * without recreating the target/client budget state.
+     * than the target's configured maximum (for example an EWMA adaptive limit),
+     * applied without recreating the target/client budget state.
      */
     public RateLimitDecision tryAcquire(long targetId, String clientKey, TargetLimitConfig config,
             int effectiveMaxRequests) {
