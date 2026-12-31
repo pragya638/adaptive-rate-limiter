@@ -7,6 +7,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
@@ -51,6 +52,9 @@ public class GatewayDemoSceneService {
         }
     }
 
+    public record TargetOption(long id, String name) {
+    }
+
     public record SceneStatus(
             String scene,
             boolean running,
@@ -60,7 +64,8 @@ public class GatewayDemoSceneService {
             Instant finishedAt,
             String expected,
             String error,
-            Map<String, ClientCounts> counts) {
+            Map<String, ClientCounts> counts,
+            List<TargetOption> targets) {
     }
 
     private final ApiTargetRepository targetRepository;
@@ -121,8 +126,14 @@ public class GatewayDemoSceneService {
         return current == null ? idleStatus() : current.status();
     }
 
+    private List<TargetOption> targetOptions() {
+        return targetRepository.findAllByOrderByCreatedAtDesc().stream()
+                .map(target -> new TargetOption(target.getId(), target.getName()))
+                .toList();
+    }
+
     private SceneStatus idleStatus() {
-        return new SceneStatus(null, false, 0L, null, null, null, null, null, Map.of());
+        return new SceneStatus(null, false, 0L, null, null, null, null, null, Map.of(), targetOptions());
     }
 
     private void execute(Run run) {
@@ -322,7 +333,7 @@ public class GatewayDemoSceneService {
                         new ClientCounts(values[0].get(), values[1].get(), values[2].get())));
             }
             return new SceneStatus(scene.name(), running.get(), targetId, targetName,
-                    startedAt, finishedAt, expectedOutcome(scene), error, counts);
+                    startedAt, finishedAt, expectedOutcome(scene), error, counts, targetOptions());
         }
     }
 }

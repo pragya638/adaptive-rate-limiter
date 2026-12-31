@@ -26,6 +26,14 @@ export function MlServiceStatusCard({
 }) {
   const ml = systemStatus?.ml;
   const availability = availabilityState(ml);
+  const recoveredAfterFailure = Boolean(
+    ml?.available &&
+      ml.modelReady &&
+      ml.lastFailureAt &&
+      ml.lastSuccessfulEvaluationAt &&
+      new Date(ml.lastSuccessfulEvaluationAt).getTime() >
+        new Date(ml.lastFailureAt).getTime(),
+  );
 
   return (
     <SectionCard
@@ -91,10 +99,25 @@ export function MlServiceStatusCard({
         </dl>
       )}
       {ml?.lastFailureDetail ? (
-        <p className="mt-4 flex gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 ring-1 ring-amber-200">
-          <Activity aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          {ml.lastFailureDetail}
-        </p>
+        <div className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 ring-1 ring-amber-200">
+          <p className="flex gap-2">
+            <Activity aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              <strong>Last ML error</strong> at {formatDateTime(ml.lastFailureAt)}:{" "}
+              {ml.lastFailureDetail}
+            </span>
+          </p>
+          {recoveredAfterFailure ? (
+            <p className="mt-1.5 text-emerald-800">
+              ML is healthy now: last successful evaluation at{" "}
+              {formatDateTime(ml.lastSuccessfulEvaluationAt)}, health check{" "}
+              {ml.latencyMs === null || ml.latencyMs === undefined
+                ? "passed"
+                : `${formatInteger(ml.latencyMs)} ms`}{" "}
+              (checked {formatDateTime(ml.checkedAt)}). Timeouts were not changed.
+            </p>
+          ) : null}
+        </div>
       ) : null}
     </SectionCard>
   );

@@ -129,7 +129,7 @@ describe("RequestTester", () => {
     expect(screen.getByTestId("request-tester-failed")).toHaveTextContent("0");
     expect(screen.getByTestId("request-tester-other")).toHaveTextContent("0");
     expect(sendRequest).toHaveBeenCalledTimes(3);
-    expect(sendRequest.mock.calls[0]?.[0]).toBe(1);
+    expect(sendRequest.mock.calls[0]?.[0]).toBe(2);
     expect(sendRequest.mock.calls[0]?.[1]).toBe("phase1-test");
 
     const rejectedRow = screen.getByTestId("request-result-3");

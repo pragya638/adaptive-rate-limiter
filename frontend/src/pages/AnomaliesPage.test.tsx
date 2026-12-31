@@ -73,14 +73,14 @@ describe("AnomaliesPage", () => {
     render(<AnomaliesPage />);
 
     expect(
-      screen.getByText("No assessments in static mode"),
+      screen.getByText("No ML checks in static mode"),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/No anomaly values are fabricated/i),
     ).toBeInTheDocument();
   });
 
-  it("renders an empty state when adaptive mode has no assessments yet", () => {
+  it("renders an empty state when adaptive mode has no ML checks yet", () => {
     const adaptiveStatus = statusFixture({
       latestAnomaly: null,
       lastEvaluationAt: null,
@@ -102,9 +102,9 @@ describe("AnomaliesPage", () => {
 
     render(<AnomaliesPage />);
 
-    expect(screen.getByText("No assessment yet")).toBeInTheDocument();
+    expect(screen.getByText("No ML check yet")).toBeInTheDocument();
     expect(
-      screen.getByText("No assessments observed yet"),
+      screen.getByText("No ML checks recorded yet"),
     ).toBeInTheDocument();
     expect(screen.getByText("Feature vector sent to ML")).toBeInTheDocument();
     expect(screen.getByText("request_rate")).toBeInTheDocument();
@@ -112,7 +112,7 @@ describe("AnomaliesPage", () => {
     expect(screen.getByText(/2,?000/)).toBeInTheDocument();
   });
 
-  it("shows the gateway target assessment, anomaly-linked decision, and recovery info", () => {
+  it("shows the gateway target ML check, anomaly-linked decision, and recovery info", () => {
     mockedUseDashboardData.mockReturnValue({
       metricsQuery: queryResult(metricsFixture()),
       statusQuery: queryResult(statusFixture()),
@@ -129,7 +129,7 @@ describe("AnomaliesPage", () => {
     render(<AnomaliesPage />);
 
     expect(
-      screen.getByText("Gateway target anomaly assessment"),
+      screen.getByText("Gateway target ML check"),
     ).toBeInTheDocument();
     expect(screen.getByText("0.554")).toBeInTheDocument();
     expect(screen.getByText("Associated adaptive decision")).toBeInTheDocument();

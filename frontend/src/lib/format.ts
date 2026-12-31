@@ -28,6 +28,7 @@ const shortTimeFormatter = new Intl.DateTimeFormat(undefined, {
 });
 
 export const EMPTY_VALUE = "-";
+export const ML_SCORE_GUIDE = "Below 0.60 = Normal. Above 0.60 = Anomaly.";
 
 export function formatInteger(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) {

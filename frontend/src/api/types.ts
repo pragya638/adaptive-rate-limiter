@@ -378,6 +378,11 @@ export interface DemoClientCounts {
   total: number;
 }
 
+export interface DemoTargetOption {
+  id: number;
+  name: string;
+}
+
 export interface DemoSceneStatus {
   scene: string | null;
   running: boolean;
@@ -388,4 +393,5 @@ export interface DemoSceneStatus {
   expected: string | null;
   error: string | null;
   counts: Record<string, DemoClientCounts>;
+  targets: DemoTargetOption[];
 }

@@ -16,7 +16,7 @@ import {
 } from "react";
 
 import { api, apiErrorMessage } from "../../api/client";
-import type { DemoResponse } from "../../api/types";
+import type { DemoResponse, DemoTargetOption } from "../../api/types";
 import { cn } from "../../lib/cn";
 import { Badge } from "../ui/Badge";
 import { EmptyState } from "../ui/EmptyState";
@@ -51,6 +51,7 @@ interface TestResult {
 interface RequestTesterProps {
   defaultTargetId?: number;
   defaultClientId?: string;
+  targets?: DemoTargetOption[];
   sendRequest?: (
     targetId: number,
     clientId: string,
@@ -151,8 +152,9 @@ function OutcomeBadge({ result }: { result: TestResult }) {
 }
 
 export function RequestTester({
-  defaultTargetId = 1,
-  defaultClientId = "externalclienta",
+  defaultTargetId = 2,
+  defaultClientId = "mobile-app",
+  targets = [],
   sendRequest,
   onRunComplete,
 }: RequestTesterProps) {
@@ -327,7 +329,10 @@ export function RequestTester({
             disabled={isRunning}
             className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
           />
-          <span className="mt-1 block text-[11px] text-slate-400">Registered gateway target.</span>
+          <span className="mt-1 block text-[11px] text-slate-400" data-testid="target-name">
+            {targets.find((entry) => entry.id === Number(targetId))?.name ??
+              "Registered gateway target"}
+          </span>
         </label>
 
         <label className="block text-sm">
@@ -357,8 +362,8 @@ export function RequestTester({
             spellCheck={false}
             className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
           />
-          <span className="mt-1 block text-[11px] text-slate-400">
-            Used only for this run; never stored.
+          <span className="mt-1 block text-[11px] leading-4 text-slate-500">
+            This is your gateway client key for mobile-app, stored in your local config file on this PC. It is never stored in browser.
           </span>
         </label>
 

@@ -115,7 +115,7 @@ export function DecisionsPage() {
       <PageHeader
         eyebrow="Intelligence"
         title="Adaptive Decisions"
-        description="Inspect limit changes, decision outcomes, and their descriptive relationship to backend anomaly assessments. No runtime policy controls are available here."
+        description="Inspect limit changes, decision outcomes, and their descriptive relationship to backend ML checks. No runtime policy controls are available here."
         actions={<ModeBadge mode={status?.mode} />}
       />
 
@@ -229,7 +229,7 @@ export function DecisionsPage() {
 
             <SectionCard
               title="Anomaly and decision co-occurrence"
-              description="Backend anomaly assessments joined to decisions by shared monitoring window sequence."
+              description="Backend ML checks joined to decisions by shared monitoring window sequence."
             >
               {correlationCounts.length === 0 ? (
                 <EmptyState
@@ -241,11 +241,11 @@ export function DecisionsPage() {
                 <div className="table-shell">
                   <table className="data-table">
                     <caption className="sr-only">
-                      Anomaly assessment categories and decision action counts
+                      ML check categories and decision action counts
                     </caption>
                     <thead>
                       <tr>
-                        <th scope="col">Assessment</th>
+                        <th scope="col">ML check</th>
                         <th scope="col">Increase</th>
                         <th scope="col">Decrease</th>
                         <th scope="col">Keep</th>
@@ -284,7 +284,7 @@ export function DecisionsPage() {
 
           <SectionCard
             title="Anomaly decision pairs"
-            description="Each backend decision paired with an anomaly assessment from the same window sequence when one is available."
+            description="Each backend decision paired with an ML check from the same window sequence when one is available."
             noBodyPadding
           >
             {correlationRows.length === 0 ? (
@@ -294,7 +294,7 @@ export function DecisionsPage() {
                   title={emptyTitle ?? "No paired records yet"}
                   description={
                     emptyDescription ??
-                    "Wait for the backend to complete an adaptive evaluation with both an anomaly assessment and a decision."
+                    "Wait for the backend to complete an adaptive evaluation with both an ML check and a decision."
                   }
                 />
               </div>
@@ -302,7 +302,7 @@ export function DecisionsPage() {
               <div className="table-shell max-h-[28rem] overflow-y-auto">
                 <table className="data-table">
                   <caption className="sr-only">
-                    Anomaly assessment and adaptive decision pairs
+                    ML check and limit decision pairs
                   </caption>
                   <thead className="sticky top-0 z-10">
                     <tr>

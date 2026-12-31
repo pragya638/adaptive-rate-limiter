@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CartesianGrid,
   Legend,
@@ -30,6 +30,7 @@ import {
   formatRate,
   formatScore,
   formatShortTime,
+  ML_SCORE_GUIDE,
   titleCase,
 } from "../../lib/format";
 
@@ -64,6 +65,18 @@ function displayTargetName(name: string | null | undefined, targetId: number): s
     return name;
   }
   return `Target ${targetId}`;
+}
+
+function countTotals(counts: DemoSceneStatus["counts"] | undefined) {
+  let allowed = 0;
+  let blocked = 0;
+  let other = 0;
+  for (const clientId of DEMO_CLIENTS) {
+    allowed += counts?.[clientId]?.status200 ?? 0;
+    blocked += counts?.[clientId]?.status429 ?? 0;
+    other += counts?.[clientId]?.other ?? 0;
+  }
+  return { allowed, blocked, other, total: allowed + blocked + other };
 }
 
 function decisionTone(decision: string | null | undefined): BadgeTone {
@@ -173,10 +186,37 @@ export function DemoDashboard({
   onStopScene: () => void;
 }) {
   const targets = status?.targets ?? [];
+  const registeredTargets = scene?.targets ?? [];
   const [selectedTargetId, setSelectedTargetId] = useState<number | null>(null);
-  const effectiveTargetId = selectedTargetId ?? targets.find((t) => t.targetName === "Orders API")?.targetId ?? targets[0]?.targetId ?? null;
+  const effectiveTargetId = selectedTargetId
+    ?? registeredTargets.find((t) => t.name === "Orders API")?.id
+    ?? registeredTargets[0]?.id
+    ?? null;
   const target = targets.find((t) => t.targetId === effectiveTargetId);
   const targetDecisions = decisionLog.filter((entry) => entry.targetId === effectiveTargetId);
+  const latestDecision = [...targetDecisions].sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0] ?? null;
+  const windowUpdatedAt = formatShortTime(latestDecision?.timestamp ?? target?.lastEvaluatedAt);
+  const latestDrop = [...targetDecisions]
+    .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+    .filter((entry) => entry.previousLimit > entry.newLimit)
+    .at(-1) ?? null;
+  const dropContext = `${latestDrop?.reason ?? ""} ${latestDrop?.decision ?? ""} ${latestDrop?.prediction ?? ""}`;
+  const dropReason = /flood|spike/i.test(dropContext)
+    ? "Flood"
+    : /anomaly/i.test(dropContext)
+      ? "ML anomaly"
+      : /burst/i.test(dropContext)
+        ? "Traffic burst"
+        : titleCase((latestDrop?.reason ?? "high traffic").replace(/[^a-z0-9 ]/gi, " ").trim().split(/\s+/).slice(0, 3).join(" "));
+  const dropTime = latestDrop
+    ? new Date(latestDrop.timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : "";
+  const limitDropLine =
+    target && target.currentLimit < initialLimit && latestDrop
+      ? `Limit ${formatInteger(target.currentLimit)} because ${dropReason} at ${dropTime}. Recovering toward ${formatInteger(initialLimit)} while traffic is calm.`
+      : target && target.currentLimit < initialLimit
+        ? `Limit ${formatInteger(target.currentLimit)} is below base ${formatInteger(initialLimit)}; recovering while traffic is calm.`
+        : null;
   const chartPoints = buildChartPoints(targetDecisions, target);
   const running = Boolean(scene?.running);
   const anomaly = Boolean(target?.anomaly);
@@ -189,6 +229,57 @@ export function DemoDashboard({
       (!lastMlAt || Date.now() - new Date(lastMlAt).getTime() > (status?.observationIntervalSeconds ?? 30) * 2000),
   );
 
+  const [lastSceneTotalsByTarget, setLastSceneTotalsByTarget] = useState<
+    Record<number, DemoSceneStatus>
+  >({});
+  useEffect(() => {
+    if (scene?.scene && scene.targetId) {
+      setLastSceneTotalsByTarget((current) => ({
+        ...current,
+        [scene.targetId]: scene,
+      }));
+    }
+  }, [scene]);
+
+  const selectedLastScene =
+    effectiveTargetId !== null ? lastSceneTotalsByTarget[effectiveTargetId] ?? null : null;
+  const activeSceneForSelected =
+    scene?.scene && scene.targetId === effectiveTargetId ? scene : null;
+  const totalsScene = running && activeSceneForSelected ? activeSceneForSelected : selectedLastScene;
+  const totals = countTotals(totalsScene?.counts);
+  const sceneForLine = totalsScene;
+  const sceneDecisions = sceneForLine?.scene
+    ? decisionLog.filter(
+        (entry) =>
+          entry.targetId === sceneForLine.targetId &&
+          (!sceneForLine.startedAt || entry.timestamp >= sceneForLine.startedAt) &&
+          (!sceneForLine.finishedAt || entry.timestamp <= sceneForLine.finishedAt),
+      )
+    : [];
+  const sceneLimitChange = sceneDecisions.find(
+    (entry) => entry.previousLimit !== entry.newLimit,
+  );
+  const firstSceneLimit = sceneLimitChange?.previousLimit ?? null;
+  const lastSceneLimit = sceneLimitChange?.newLimit ?? null;
+  const limitPart =
+    firstSceneLimit !== null && lastSceneLimit !== null && firstSceneLimit !== lastSceneLimit
+      ? ` Limit ${firstSceneLimit} -> ${lastSceneLimit}.`
+      : lastSceneLimit !== null
+        ? ` Limit stayed at ${lastSceneLimit}.`
+        : "";
+  const selectedTargetLabel = displayTargetName(
+    registeredTargets.find((t) => t.id === effectiveTargetId)?.name ?? target?.targetName,
+    effectiveTargetId ?? 0,
+  );
+  const lastSceneLine = !sceneForLine?.scene
+    ? `No scene run on ${selectedTargetLabel} yet. Pick a target and click Run to see real gateway traffic.`
+    : `Last scene: ${titleCase(sceneForLine.scene)} on ${displayTargetName(
+        sceneForLine.targetName ?? registeredTargets.find((t) => t.id === sceneForLine.targetId)?.name,
+        sceneForLine.targetId,
+      )}. ${totals.total} requests, ${totals.allowed} allowed, ${totals.blocked} blocked${
+        totals.other > 0 ? `, ${totals.other} other` : ""
+      }.${limitPart}`;
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
@@ -199,18 +290,21 @@ export function DemoDashboard({
           <p className="mt-0.5 text-sm text-slate-600">
             Pick a target, run a scene, and watch real gateway traffic change the limit.
           </p>
+          <p className="mt-1.5 text-sm font-medium text-slate-900" data-testid="last-scene-summary">
+            {lastSceneLine}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Target selector">
-          {targets.length === 0 ? (
-            <span className="text-xs text-slate-400">Waiting for gateway targets</span>
+          {registeredTargets.length === 0 ? (
+            <span className="text-xs text-slate-400">No registered targets</span>
           ) : (
-            targets.map((candidate) => {
-              const active = candidate.targetId === effectiveTargetId;
+            registeredTargets.map((candidate) => {
+              const active = candidate.id === effectiveTargetId;
               return (
                 <button
-                  key={candidate.targetId}
+                  key={candidate.id}
                   type="button"
-                  onClick={() => setSelectedTargetId(candidate.targetId)}
+                  onClick={() => setSelectedTargetId(candidate.id)}
                   aria-pressed={active}
                   className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                     active
@@ -218,7 +312,7 @@ export function DemoDashboard({
                       : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
                   }`}
                 >
-                  {displayTargetName(candidate.targetName, candidate.targetId)}
+                  {displayTargetName(candidate.name, candidate.id)}
                 </button>
               );
             })
@@ -241,6 +335,11 @@ export function DemoDashboard({
             <p className="mt-2 text-xs font-medium text-slate-500">
               Base limit <span className="font-mono font-semibold text-slate-700">{formatInteger(initialLimit)}</span> · per client · target window 60s
             </p>
+            {limitDropLine ? (
+              <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium leading-4 text-amber-900" data-testid="limit-drop-reason">
+                {limitDropLine}
+              </p>
+            ) : null}
           </div>
 
           <div className={`rounded-2xl border p-5 shadow-sm ${mlStale ? "border-slate-200 bg-slate-50/70" : anomaly ? "border-rose-200 bg-rose-50/70" : "border-emerald-200 bg-emerald-50/70"}`}>
@@ -259,10 +358,11 @@ export function DemoDashboard({
               </Badge>
             </div>
             <p className="mt-2 text-xs text-slate-500">
-              {mlStale
-                ? `Last ML score (stale) · evaluated ${formatDateTime(lastMlAt)}. New score appears on next non-idle evaluation.`
-                : `Last ML score · evaluated ${formatDateTime(lastMlAt)}`}
+                {mlStale
+                  ? `Last ML score (traffic is idle now) · evaluated ${formatDateTime(lastMlAt)}. A new score appears when traffic returns.`
+                  : `Last ML score · evaluated ${formatDateTime(lastMlAt)}`}
             </p>
+            <p className="mt-1 text-[11px] font-medium text-slate-600">{ML_SCORE_GUIDE}</p>
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -295,18 +395,21 @@ export function DemoDashboard({
             <dl className="mt-3 space-y-2 text-sm">
               <div className="flex items-baseline justify-between">
                 <dt className="text-slate-500">Error rate</dt>
-                <dd className={`font-mono text-lg font-semibold ${target.windowErrorRate === 0 ? "text-emerald-700" : "text-slate-900"}`} data-testid="error-rate">
-                  {formatPercent(target.windowErrorRate)}
+                <dd className={`font-mono text-lg font-semibold ${(latestDecision?.errorRate ?? target.windowErrorRate) === 0 ? "text-emerald-700" : "text-slate-900"}`} data-testid="error-rate">
+                  {formatPercent(latestDecision?.errorRate ?? target.windowErrorRate)}
                 </dd>
               </div>
               <div className="flex items-baseline justify-between">
                 <dt className="text-slate-500">Rejection rate</dt>
                 <dd className="font-mono text-lg font-semibold text-rose-600" data-testid="rejection-rate">
-                  {formatPercent(target.windowRejectionRate ?? 0)}
+                  {formatPercent(latestDecision?.rejectionRate ?? target.windowRejectionRate ?? 0)}
                 </dd>
               </div>
             </dl>
-            <p className="mt-2 text-[11px] text-slate-400">
+            <p className="mt-2 text-[11px] leading-4 text-slate-500" data-testid="window-rates-help">
+              Error = target API failed. Rejection = gateway blocked with 429. Last completed 30s window, updated {windowUpdatedAt}.
+            </p>
+            <p className="mt-1 text-[11px] text-slate-400">
               Evaluation window: {formatInteger(status?.observationIntervalSeconds ?? 30)}s (target limit window: 60s)
             </p>
           </div>
@@ -354,6 +457,11 @@ export function DemoDashboard({
           )
         }
       >
+        {registeredTargets.length === 0 ? (
+          <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900" role="alert">
+            Run buttons are disabled because no target API is registered yet. Add a target before running a scene.
+          </p>
+        ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
           {SCENES.map((item) => {
             const active = scene?.running && scene.scene === item.id;
@@ -383,17 +491,18 @@ export function DemoDashboard({
           })}
         </div>
 
-        {scene ? (
+        {totalsScene ? (
           <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Live scene counts {scene.scene ? `· ${titleCase(scene.scene)}` : ""}
+                {running && activeSceneForSelected ? "Live scene counts" : "Last scene totals"}
+                {totalsScene.scene ? ` · ${titleCase(totalsScene.scene)}` : ""}
               </p>
-              {scene.running ? <Badge tone="info" dot>Running</Badge> : <Badge tone="neutral">Idle</Badge>}
+              {running && activeSceneForSelected ? <Badge tone="info" dot>Running</Badge> : <Badge tone="neutral">Idle</Badge>}
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               {DEMO_CLIENTS.map((clientId) => {
-                const counts = scene.counts[clientId];
+                const counts = totalsScene.counts[clientId];
                 return (
                   <div key={clientId} className="rounded-lg bg-slate-50 px-3 py-2.5 ring-1 ring-slate-200">
                     <p className="text-xs font-semibold text-slate-800">{clientId}</p>
@@ -406,9 +515,9 @@ export function DemoDashboard({
                 );
               })}
             </div>
-            {scene.error || sceneError ? (
+            {totalsScene?.error || sceneError ? (
               <p className="mt-3 text-xs font-medium text-rose-700" role="alert">
-                {scene.error ?? sceneError}
+                {totalsScene?.error ?? sceneError}
               </p>
             ) : null}
           </div>
@@ -475,7 +584,7 @@ export function DemoDashboard({
                       <td>
                         <Badge tone={staleIdle ? "neutral" : entry.prediction === "anomaly" ? "danger" : "success"}>
                           {entry.prediction ? titleCase(entry.prediction) : EMPTY_VALUE}
-                          {staleIdle ? " (stale)" : ""}
+                          {staleIdle ? " (last ML score, traffic idle)" : ""}
                         </Badge>
                       </td>
                       <td className="font-mono">{formatRate(entry.ewmaRps)}</td>

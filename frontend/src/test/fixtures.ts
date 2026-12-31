@@ -94,7 +94,7 @@ export function gatewayAdaptiveFixture(
     initialLimit: 5,
     targets: [
       {
-        targetId: 34,
+        targetId: 2,
         configuredLimit: 5,
         currentLimit: 5,
         pendingRequests: 0,
@@ -119,7 +119,7 @@ export function gatewayAdaptiveFixture(
     ],
     recentDecisions: [
       {
-        targetId: 34,
+        targetId: 2,
         previousLimit: 4,
         newLimit: 5,
         currentRps: 0.06666666666666667,
@@ -129,7 +129,7 @@ export function gatewayAdaptiveFixture(
         reason: "Traffic stayed calm below the target range for the recovery window.",
       },
       {
-        targetId: 34,
+        targetId: 2,
         previousLimit: 4,
         newLimit: 3,
         currentRps: 5.2,
@@ -148,7 +148,7 @@ export function decisionLogFixture() {
     {
       id: 2,
       timestamp: "2026-12-27T13:35:02.795Z",
-      targetId: 34,
+      targetId: 2,
       targetName: "Orders API",
       previousLimit: 60,
       newLimit: 45,
@@ -164,7 +164,7 @@ export function decisionLogFixture() {
     {
       id: 1,
       timestamp: "2026-12-27T13:34:31.656Z",
-      targetId: 34,
+      targetId: 2,
       targetName: "Orders API",
       previousLimit: 65,
       newLimit: 60,
@@ -184,11 +184,15 @@ export function demoSceneFixture() {
   return {
     scene: "FLOOD",
     running: true,
-    targetId: 34,
+    targetId: 2,
     targetName: "Orders API",
     startedAt: "2026-12-27T13:35:00Z",
     finishedAt: null,
     expected: "suspicious-client gets 429s, mobile-app stays 200; ML: anomaly, limit decreases",
+    targets: [
+      { id: 2, name: "Orders API" },
+      { id: 3, name: "Payments API" },
+    ],
     error: null,
     counts: {
       "mobile-app": { status200: 6, status429: 0, other: 0, total: 6 },

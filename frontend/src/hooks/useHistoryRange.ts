@@ -41,7 +41,7 @@ export function useFilteredHistory(
 export function useHistoryRange(
   history: DashboardHistory | undefined,
 ): HistoryRangeState {
-  const [range, setRange] = useState<TimeRangeKey>("all");
+  const [range, setRange] = useState<TimeRangeKey>("10m");
   const anchor = useMemo(() => latestHistoryTimestamp(history), [history]);
   const cutoffMillis = useMemo(
     () => cutoffForRange(range, anchor),

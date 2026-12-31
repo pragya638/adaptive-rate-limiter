@@ -88,7 +88,7 @@ export function ErrorRateChart({
             <Area
               type="monotone"
               dataKey="errorRate"
-              name="Cumulative error rate (includes 429, at window end)"
+              name="Error rate: total since restart (includes 429, at window end)"
               stroke={chartColors.violet}
               strokeWidth={2}
               strokeDasharray="5 3"
@@ -118,7 +118,7 @@ export function ErrorRateChart({
           },
           {
             key: "errorRate",
-            header: "Cumulative error",
+            header: "Total since restart",
             numeric: true,
             render: (point) => formatPercent(point.errorRate, 2),
           },

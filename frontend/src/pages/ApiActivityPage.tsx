@@ -34,7 +34,7 @@ const PAGE_SIZE = 25;
 
 export function ApiActivityPage() {
   const [page, setPage] = useState(0);
-  const { metricsQuery } = useDashboardData();
+  const { metricsQuery, demoSceneQuery } = useDashboardData();
   const telemetryQuery = useQuery({
     queryKey: ["gateway-telemetry"],
     queryFn: ({ signal }) => api.gatewayTelemetry(signal),
@@ -117,7 +117,7 @@ export function ApiActivityPage() {
           <MetricCard
             label="Gateway requests"
             value={formatInteger(telemetry.totalRequests)}
-            helper={`${formatInteger(telemetry.bufferedLogSize)} buffered logs`}
+            helper={`${formatInteger(telemetry.bufferedLogSize)} requests recorded`}
             icon={Activity}
             tone="brand"
           />
@@ -159,14 +159,17 @@ export function ApiActivityPage() {
         </div>
       ) : null}
 
-      <RequestTester onRunComplete={refetchAll} />
+        <RequestTester
+          targets={demoSceneQuery.data?.targets}
+          onRunComplete={refetchAll}
+        />
 
       <SectionCard
         title="Recent gateway requests"
         description="Newest gateway requests with their status, decision, latency, and anomaly results."
         actions={
           <Badge tone="neutral">
-            {formatInteger(requests?.total ?? 0)} buffered
+            {formatInteger(requests?.total ?? 0)} requests recorded
           </Badge>
         }
         noBodyPadding
@@ -290,7 +293,7 @@ export function ApiActivityPage() {
       <div className="grid gap-4 xl:grid-cols-2">
         <SectionCard
           title="Sources"
-          description="Client and source breakdown for the buffered gateway request log."
+          description="Client and source breakdown for recorded gateway requests."
           noBodyPadding
         >
           {!telemetry || telemetry.sources.length === 0 ? (

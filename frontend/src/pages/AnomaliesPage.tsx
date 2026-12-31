@@ -49,7 +49,7 @@ export function AnomaliesPage() {
   const rangeHasNoData =
     range.isFiltered && totalAnomalies > 0 && anomalyHistory.length === 0;
   const emptyTitle = rangeHasNoData
-    ? "No anomaly assessments in the selected range"
+    ? "No ML checks in the selected range"
     : undefined;
   const emptyDescription = rangeHasNoData
     ? "Widen the time range or wait for the backend to publish another adaptive evaluation."
@@ -61,7 +61,7 @@ export function AnomaliesPage() {
         <PageHeader
           eyebrow="Intelligence"
           title="Anomaly Detection"
-          description="Inspect the latest Isolation Forest assessment and the assessments retained by the backend."
+          description="Inspect the latest ML check and the checks retained by the backend."
         />
         <LoadingState />
       </div>
@@ -74,7 +74,7 @@ export function AnomaliesPage() {
         <PageHeader
           eyebrow="Intelligence"
           title="Anomaly Detection"
-          description="Inspect the latest Isolation Forest assessment and the assessments retained by the backend."
+          description="Inspect the latest ML check and the checks retained by the backend."
         />
         <ErrorState
           title="Adaptive status unavailable"
@@ -93,7 +93,7 @@ export function AnomaliesPage() {
       <PageHeader
         eyebrow="Intelligence"
         title="Anomaly Detection"
-        description="Inspect the latest Isolation Forest assessment, gateway target assessment and decisions, exact backend features, and assessments retained by the server. Scores are anomaly signals, not calibrated probabilities."
+        description="Inspect the latest ML check, gateway target checks and decisions, exact backend features, and checks retained by the server. Scores are anomaly signals, not calibrated probabilities."
         actions={<ModeBadge mode={status?.mode} />}
       />
 
@@ -108,7 +108,7 @@ export function AnomaliesPage() {
         rangeLabel={range.label}
         visibleCount={anomalyHistory.length}
         totalCount={totalAnomalies}
-        itemLabel="assessments"
+        itemLabel="ML checks"
       >
         <CsvExportButton
           filename="anomaly-history.csv"
@@ -123,14 +123,14 @@ export function AnomaliesPage() {
       {!status?.enabled ? (
         <>
           <Notice tone="info" title="Adaptive mode is inactive">
-            The backend is running in static mode, so the ML assessment path is
-            not being invoked. No anomaly values are fabricated for this view.
+            The backend is running in static mode, so ML checks are not run. No
+            anomaly values are fabricated for this view.
           </Notice>
-          <SectionCard title="Latest anomaly assessment">
+          <SectionCard title="Latest ML check">
             <EmptyState
               icon={<ShieldAlert aria-hidden="true" className="h-5 w-5" />}
-              title="No assessments in static mode"
-              description="Anomaly detection runs as part of adaptive evaluation. It is currently disabled by the backend configuration."
+              title="No ML checks in static mode"
+              description="ML checks run as part of adaptive evaluation. They are currently disabled by the backend configuration."
             />
           </SectionCard>
         </>
@@ -140,7 +140,7 @@ export function AnomaliesPage() {
             <AnomalySummaryCard status={status} />
             <SectionCard
               title="Anomaly score trend"
-              description="Scores from assessments retained by the backend. Red bars are flagged anomalies."
+              description="Scores from ML checks retained by the backend. Red bars are flagged anomalies."
               actions={<Badge tone="purple">Server history</Badge>}
             >
               <AnomalyHistoryChart
@@ -288,26 +288,25 @@ export function AnomaliesPage() {
             </SectionCard>
           </div>
 
-          <Notice tone="info" title="Assessment availability">
-            If the ML service cannot be reached, the backend may mark an
-            assessment as unavailable and continue with its configured fallback.
-            This dashboard displays that unavailable state rather than assuming a
-            normal result.
+          <Notice tone="info" title="ML check availability">
+            If the ML service cannot be reached, the backend marks the ML check
+            as unavailable and continues with its fallback rule. This dashboard
+            shows that state instead of assuming a normal result.
           </Notice>
 
           <SectionCard
-            title="Observed assessments"
-            description="Every assessment retained by the backend in the selected range, newest first."
+            title="Recorded ML checks"
+            description="Every ML check retained by the backend in the selected range, newest first."
             noBodyPadding
           >
             {recentAssessments.length === 0 ? (
               <div className="p-5 sm:p-6">
                 <EmptyState
                   icon={<Activity aria-hidden="true" className="h-5 w-5" />}
-                  title={emptyTitle ?? "No assessments observed yet"}
+                  title={emptyTitle ?? "No ML checks recorded yet"}
                   description={
                     emptyDescription ??
-                    "Wait for the backend to complete an adaptive evaluation. The retained history endpoint will include it after the next refresh."
+                    "Wait for the backend to finish an evaluation. Recorded checks appear here on the next refresh."
                   }
                 />
               </div>
@@ -315,7 +314,7 @@ export function AnomaliesPage() {
               <div className="table-shell max-h-[32rem] overflow-y-auto">
                 <table className="data-table">
                   <caption className="sr-only">
-                    Anomaly assessments in the selected time range
+                    ML checks in the selected time range
                   </caption>
                   <thead className="sticky top-0 z-10">
                     <tr>
@@ -360,8 +359,8 @@ export function AnomaliesPage() {
                         <td>
                           <span className="text-xs text-slate-500">
                             {assessment.available
-                              ? "ML result available"
-                              : "No ML result"}
+                              ? "ML check returned"
+                              : "No ML check result"}
                           </span>
                         </td>
                       </tr>

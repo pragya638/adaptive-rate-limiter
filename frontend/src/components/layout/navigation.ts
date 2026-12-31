@@ -39,7 +39,7 @@ export const navigationGroups: NavGroup[] = [
         label: "Anomaly Detection",
         path: "/anomaly-detection",
         icon: ShieldAlert,
-        description: "Isolation Forest assessments",
+        description: "ML checks and scores",
       },
     ],
   },
