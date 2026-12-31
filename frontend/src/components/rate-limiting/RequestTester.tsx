@@ -26,6 +26,10 @@ import { SectionCard } from "../ui/SectionCard";
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
 const MIN_REQUESTS = 1;
 const MAX_REQUESTS = 100;
+const fieldLabelClass = "block h-5 text-xs font-medium text-slate-600";
+const fieldInputClass =
+  "mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50";
+const fieldHelpClass = "mt-1 block min-h-[2.5rem] text-[11px] leading-4 text-slate-400";
 
 type ResultOutcome =
   | "allowed"
@@ -104,10 +108,10 @@ function formatBody(result: TestResult): string {
 
 function statusResultLabel(status: number | null): string | null {
   if (status === null) return null;
-  if (status === 200) return "200 — Request accepted";
-  if (status === 401) return "401 — Authentication failed";
+  if (status === 200) return "200 — Allowed";
+  if (status === 401) return "401 — Wrong key";
   if (status === 403) return "403 — Request denied";
-  if (status === 429) return "429 — Rate limit exceeded";
+  if (status === 429) return "429 — Blocked";
   if (status >= 500 && status < 600) return "5xx — Gateway or upstream error";
   return `HTTP ${status}`;
 }
@@ -116,14 +120,21 @@ function OutcomeBadge({ result }: { result: TestResult }) {
   if (result.outcome === "allowed") {
     return (
       <Badge tone="success" dot>
-        200 — Request accepted
+        200 — Allowed
       </Badge>
     );
   }
   if (result.outcome === "rejected") {
     return (
+      <Badge tone="warning" dot>
+        429 — Blocked
+      </Badge>
+    );
+  }
+  if (result.status === 401) {
+    return (
       <Badge tone="danger" dot>
-        429 — Rate limit exceeded
+        401 — Wrong key
       </Badge>
     );
   }
@@ -304,6 +315,11 @@ export function RequestTester({
     abortRef.current?.abort();
   };
 
+  const targetOptions = [...targets].sort((first, second) => first.id - second.id);
+  const hasTargetOption = targetOptions.some(
+    (entry) => String(entry.id) === targetId,
+  );
+
   return (
     <SectionCard
       title="Request tester"
@@ -314,29 +330,48 @@ export function RequestTester({
         noValidate
         onSubmit={handleSubmit}
         aria-busy={isRunning}
-        className="grid gap-4 sm:grid-cols-2 xl:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_8rem_auto] sm:items-end"
+        className="grid items-start gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-[9rem_minmax(0,1fr)_minmax(0,1.4fr)_8rem_auto]"
       >
         <label className="block text-sm">
-          <span className="text-xs font-medium text-slate-600">Target ID</span>
-          <input
-            type="number"
-            aria-label="Target ID"
-            inputMode="numeric"
-            min={1}
-            step={1}
-            value={targetId}
-            onChange={(event) => setTargetId(event.target.value)}
-            disabled={isRunning}
-            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
-          />
-          <span className="mt-1 block text-[11px] text-slate-400" data-testid="target-name">
+          <span className={fieldLabelClass}>Target ID</span>
+          {targetOptions.length > 0 ? (
+            <select
+              aria-label="Target ID"
+              value={targetId}
+              onChange={(event) => setTargetId(event.target.value)}
+              disabled={isRunning}
+              className={cn(fieldInputClass, "font-mono")}
+            >
+              {!hasTargetOption ? (
+                <option value={targetId}>Target {targetId}</option>
+              ) : null}
+              {targetOptions.map((entry) => (
+                <option key={entry.id} value={String(entry.id)}>
+                  {entry.name} ({entry.id})
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="number"
+              aria-label="Target ID"
+              inputMode="numeric"
+              min={1}
+              step={1}
+              value={targetId}
+              onChange={(event) => setTargetId(event.target.value)}
+              disabled={isRunning}
+              className={cn(fieldInputClass, "font-mono")}
+            />
+          )}
+          <span className={fieldHelpClass} data-testid="target-name">
             {targets.find((entry) => entry.id === Number(targetId))?.name ??
               "Registered gateway target"}
           </span>
         </label>
 
         <label className="block text-sm">
-          <span className="text-xs font-medium text-slate-600">Client ID</span>
+          <span className={fieldLabelClass}>Client ID</span>
           <input
             type="text"
             aria-label="Client ID"
@@ -345,13 +380,13 @@ export function RequestTester({
             disabled={isRunning}
             autoComplete="off"
             spellCheck={false}
-            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
+            className={cn(fieldInputClass, "font-mono")}
           />
-          <span className="mt-1 block text-[11px] text-slate-400">Registered client ID.</span>
+          <span className={fieldHelpClass}>Registered client ID.</span>
         </label>
 
         <label className="block text-sm">
-          <span className="text-xs font-medium text-slate-600">API key</span>
+          <span className={fieldLabelClass}>API key</span>
           <input
             type="password"
             aria-label="API key"
@@ -360,15 +395,16 @@ export function RequestTester({
             disabled={isRunning}
             autoComplete="off"
             spellCheck={false}
-            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
+            className={cn(fieldInputClass, "font-mono")}
           />
-          <span className="mt-1 block text-[11px] leading-4 text-slate-500">
-            This is your gateway client key for mobile-app, stored in your local config file on this PC. It is never stored in browser.
+          <span className={fieldHelpClass}>
+            This is your gateway client key for mobile-app, stored in your local
+            config file on this PC. It is never stored in browser.
           </span>
         </label>
 
         <label className="block text-sm">
-          <span className="text-xs font-medium text-slate-600">Request count</span>
+          <span className={fieldLabelClass}>Request count</span>
           <input
             type="number"
             aria-label="Request count"
@@ -379,16 +415,16 @@ export function RequestTester({
             value={requestCount}
             onChange={(event) => setRequestCount(event.target.value)}
             disabled={isRunning}
-            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
+            className={fieldInputClass}
           />
-          <span className="mt-1 block text-[11px] text-slate-400">1-{MAX_REQUESTS} requests.</span>
+          <span className={fieldHelpClass}>1-{MAX_REQUESTS} requests.</span>
         </label>
 
-        <div className="flex items-center gap-2">
+        <div className="mt-[26px] flex h-10 items-center gap-2 sm:col-span-2 xl:col-span-1">
           <button
             type="submit"
             disabled={isRunning}
-            className="tab-button bg-brand-600 text-white shadow-sm hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="tab-button h-10 bg-brand-600 text-white shadow-sm hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isRunning ? (
               <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
@@ -401,7 +437,7 @@ export function RequestTester({
             type="button"
             onClick={handleStop}
             disabled={!isRunning}
-            className="btn-secondary"
+            className="btn-secondary h-10"
           >
             <Square aria-hidden="true" className="h-4 w-4" />
             Stop
@@ -416,7 +452,7 @@ export function RequestTester({
       ) : null}
 
       {hasAuthFailure ? (
-        <Notice tone="danger" title="401 - Authentication failed" className="mt-4">
+        <Notice tone="danger" title="401 - Wrong key" className="mt-4">
           The client ID or API key was rejected. Use a registered gateway client and its matching key.
         </Notice>
       ) : null}
@@ -461,20 +497,20 @@ export function RequestTester({
               >
                 {allowed}
               </p>
-              <p className="text-[11px] text-emerald-700">HTTP 200</p>
+              <p className="text-[11px] text-emerald-700">HTTP 200 — Allowed</p>
             </div>
-            <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-rose-700">
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-amber-700">
                 <ShieldX aria-hidden="true" className="h-3.5 w-3.5" />
                 Rejected
               </p>
               <p
-                className="mt-1 text-xl font-bold text-rose-900"
+                className="mt-1 text-xl font-bold text-amber-900"
                 data-testid="request-tester-rejected"
               >
                 {rejected}
               </p>
-              <p className="text-[11px] text-rose-700">HTTP 429</p>
+              <p className="text-[11px] text-amber-700">HTTP 429 — Blocked</p>
             </div>
             <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
               <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-amber-700">
@@ -531,7 +567,8 @@ export function RequestTester({
                     data-testid={`request-result-${result.requestNumber}`}
                     className={cn(
                       result.outcome === "allowed" && "bg-emerald-50/40",
-                      result.outcome === "rejected" && "bg-rose-50/50",
+                      result.outcome === "rejected" && "bg-amber-50/50",
+                      result.status === 401 && "bg-rose-50/50",
                       (result.outcome === "network" ||
                         result.outcome === "cancelled") &&
                         "bg-amber-50/50",
