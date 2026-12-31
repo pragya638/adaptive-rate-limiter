@@ -57,7 +57,18 @@ class TrafficFeatures(BaseModel):
         ...,
         ge=0,
         description="Total requests observed during the interval (>= 0).",
-        examples=[20],
+        examples=[30],
+    )
+    rejection_rate: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+        description=(
+            "Proportion of requests rejected by the rate limiter (HTTP 429) "
+            "out of all requests observed during the interval, in [0, 1]."
+        ),
+        examples=[0.0],
     )
 
     def to_vector(self) -> list[float]:
@@ -67,6 +78,7 @@ class TrafficFeatures(BaseModel):
             float(self.error_rate),
             float(self.burst_ratio),
             float(self.request_count),
+            float(self.rejection_rate),
         ]
 
 

@@ -41,10 +41,10 @@ describe("demo request client", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const result = await api.demoRequest("test-client");
+    const result = await api.gatewayRequest(1, "test-client");
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/demo",
+      "/gateway/1/",
       expect.objectContaining({
         headers: {
           Accept: "application/json",
@@ -61,14 +61,14 @@ describe("demo request client", () => {
     expect(result.latencyMs).toBeGreaterThanOrEqual(0);
   });
 
-  it("sends an optional API key only to the demo endpoint", async () => {
+  it("sends an optional API key only to the gateway endpoint", async () => {
     const fetchMock = vi.fn().mockResolvedValue(response(200, "{}", {}));
     vi.stubGlobal("fetch", fetchMock);
 
-    await api.demoRequest("test-client", "secret-key");
+    await api.gatewayRequest(34, "test-client", "secret-key");
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/demo",
+      "/gateway/34/",
       expect.objectContaining({
         headers: {
           Accept: "application/json",
@@ -96,7 +96,7 @@ describe("demo request client", () => {
       ),
     );
 
-    const result = await api.demoRequest("test-client");
+    const result = await api.gatewayRequest(1, "test-client");
 
     expect(result.status).toBe(429);
     expect(result.ok).toBe(false);
@@ -109,7 +109,7 @@ describe("demo request client", () => {
   it("converts network failures into an ApiError", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
 
-    await expect(api.demoRequest("test-client")).rejects.toBeInstanceOf(
+    await expect(api.gatewayRequest(1, "test-client")).rejects.toBeInstanceOf(
       ApiError,
     );
   });

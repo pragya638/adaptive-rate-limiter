@@ -317,18 +317,25 @@ export interface GatewayAdaptiveTargetStatus {
   lastDecisionAt: string | null;
   lastWindowRequests: number;
   windowErrorRate: number;
+  windowRejectionRate?: number;
   anomaly: boolean;
   anomalyScore: number | null;
   anomalyPrediction: string | null;
   lastAnomalyAt: string | null;
+  targetName?: string;
 }
 
 export interface GatewayAdaptiveDecision {
   targetId: number;
   previousLimit: number;
   newLimit: number;
+  decision?: string;
   currentRps: number;
   ewmaRps: number;
+  anomalyScore?: number | null;
+  anomalyPrediction?: string | null;
+  errorRate?: number;
+  rejectionRate?: number;
   trend: string;
   timestamp: string;
   reason: string;
@@ -345,4 +352,46 @@ export interface GatewayAdaptiveStatus {
   initialLimit: number;
   targets: GatewayAdaptiveTargetStatus[];
   recentDecisions: GatewayAdaptiveDecision[];
+}
+
+export interface GatewayDecisionLogEntry {
+  id: number;
+  timestamp: string;
+  targetId: number;
+  targetName: string;
+  previousLimit: number;
+  newLimit: number;
+  decision: string;
+  reason: string;
+  mlScore: number | null;
+  prediction: string | null;
+  ewmaRps: number;
+  currentRps: number;
+  errorRate: number;
+  rejectionRate: number;
+}
+
+export interface DemoClientCounts {
+  status200: number;
+  status429: number;
+  other: number;
+  total: number;
+}
+
+export interface DemoTargetOption {
+  id: number;
+  name: string;
+}
+
+export interface DemoSceneStatus {
+  scene: string | null;
+  running: boolean;
+  targetId: number;
+  targetName: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  expected: string | null;
+  error: string | null;
+  counts: Record<string, DemoClientCounts>;
+  targets: DemoTargetOption[];
 }

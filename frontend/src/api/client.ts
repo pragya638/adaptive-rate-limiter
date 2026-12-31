@@ -2,7 +2,9 @@ import type {
   AdaptiveStatus,
   DashboardHistory,
   DemoResponse,
+  DemoSceneStatus,
   GatewayAdaptiveStatus,
+  GatewayDecisionLogEntry,
   GatewayRequestPage,
   GatewayTelemetrySnapshot,
   HealthStatus,
@@ -95,13 +97,50 @@ function readHeader(response: Response, name: string): string | null {
   return value && value.trim() ? value : null;
 }
 
-async function requestDemo(
+async function requestPostJson<T>(url: string, body: unknown): Promise<T> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      throw new ApiError(`Request failed with HTTP ${response.status}`, url, response.status);
+    }
+
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new ApiError("The backend returned an invalid JSON response.", url);
+    }
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new ApiError("Request timed out.", url);
+    }
+    throw new ApiError("Network request failed.", url);
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+async function requestGateway(
+  targetId: number,
   clientId: string,
   apiKey: string,
   signal?: AbortSignal,
   timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<DemoResponse> {
-  const url = `${API_BASE}/api/demo`;
+  const safeTargetId = Number.isInteger(targetId) && targetId > 0 ? targetId : 1;
+  const url = `${API_BASE}/gateway/${safeTargetId}/`;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
 
@@ -172,8 +211,22 @@ export const api = {
     ),
   gatewayAdaptiveStatus: (signal?: AbortSignal) =>
     requestJson<GatewayAdaptiveStatus>(`${API_BASE}/api/gateway/adaptive`, signal),
+  gatewayDecisions: (targetId?: number, limit = 50, signal?: AbortSignal) =>
+    requestJson<GatewayDecisionLogEntry[]>(
+      `${API_BASE}/api/gateway/decisions?limit=${limit}${targetId ? `&targetId=${targetId}` : ""}`,
+      signal,
+    ),
+  demoSceneStatus: (signal?: AbortSignal) =>
+    requestJson<DemoSceneStatus>(`${API_BASE}/api/gateway/demo-scenes`, signal),
+  startDemoScene: (scene: string, targetId: number) =>
+    requestPostJson<DemoSceneStatus>(`${API_BASE}/api/gateway/demo-scenes/start`, {
+      scene,
+      targetId,
+    }),
+  stopDemoScene: () =>
+    requestPostJson<DemoSceneStatus>(`${API_BASE}/api/gateway/demo-scenes/stop`, {}),
   mlHealth: (signal?: AbortSignal) =>
     requestJson<MlHealth>(ML_HEALTH_URL, signal, 5_000),
-  demoRequest: (clientId: string, apiKey = "", signal?: AbortSignal) =>
-    requestDemo(clientId, apiKey, signal),
+  gatewayRequest: (targetId: number, clientId: string, apiKey = "", signal?: AbortSignal) =>
+    requestGateway(targetId, clientId, apiKey, signal),
 };

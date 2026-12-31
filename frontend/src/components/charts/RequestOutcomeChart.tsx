@@ -83,7 +83,7 @@ export function RequestOutcomeChart({
         </ResponsiveContainer>
       </div>
       <ChartDataTable
-        caption="Cumulative limiter outcomes for this backend instance"
+        caption="Total since restart: limiter outcomes for this backend instance"
         getRowKey={(row) => row.name}
         rows={data}
         columns={[

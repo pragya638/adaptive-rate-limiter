@@ -16,7 +16,7 @@ import {
 } from "react";
 
 import { api, apiErrorMessage } from "../../api/client";
-import type { DemoResponse } from "../../api/types";
+import type { DemoResponse, DemoTargetOption } from "../../api/types";
 import { cn } from "../../lib/cn";
 import { Badge } from "../ui/Badge";
 import { EmptyState } from "../ui/EmptyState";
@@ -49,8 +49,11 @@ interface TestResult {
 }
 
 interface RequestTesterProps {
-  currentLimit?: number;
+  defaultTargetId?: number;
+  defaultClientId?: string;
+  targets?: DemoTargetOption[];
   sendRequest?: (
+    targetId: number,
     clientId: string,
     apiKey: string,
     signal?: AbortSignal,
@@ -103,7 +106,7 @@ function statusResultLabel(status: number | null): string | null {
   if (status === null) return null;
   if (status === 200) return "200 — Request accepted";
   if (status === 401) return "401 — Authentication failed";
-  if (status === 403) return "403 — Client or target not permitted";
+  if (status === 403) return "403 — Request denied";
   if (status === 429) return "429 — Rate limit exceeded";
   if (status >= 500 && status < 600) return "5xx — Gateway or upstream error";
   return `HTTP ${status}`;
@@ -149,11 +152,14 @@ function OutcomeBadge({ result }: { result: TestResult }) {
 }
 
 export function RequestTester({
-  currentLimit,
+  defaultTargetId = 2,
+  defaultClientId = "mobile-app",
+  targets = [],
   sendRequest,
   onRunComplete,
 }: RequestTesterProps) {
-  const [clientId, setClientId] = useState("smoke");
+  const [clientId, setClientId] = useState(defaultClientId);
+  const [targetId, setTargetId] = useState(String(defaultTargetId));
   const [apiKey, setApiKey] = useState("");
   const [requestCount, setRequestCount] = useState("10");
   const [formError, setFormError] = useState<string | null>(null);
@@ -190,7 +196,12 @@ export function RequestTester({
 
     const trimmedClientId = clientId.trim();
     const count = Number(requestCount);
+    const parsedTargetId = Number(targetId);
 
+    if (!Number.isInteger(parsedTargetId) || parsedTargetId < 1) {
+      setFormError("Target ID must be a positive whole number for /gateway/{targetId}/.");
+      return;
+    }
     if (!CLIENT_ID_PATTERN.test(trimmedClientId)) {
       setFormError(
         "Client ID must be 1-64 characters using letters, numbers, dots, underscores, colons, or hyphens.",
@@ -236,7 +247,8 @@ export function RequestTester({
         let shouldStop = false;
 
         try {
-          const response = await (sendRequest ?? api.demoRequest)(
+          const response = await (sendRequest ?? api.gatewayRequest)(
+            parsedTargetId,
             trimmedClientId,
             apiKeyForRun,
             controller.signal,
@@ -295,15 +307,34 @@ export function RequestTester({
   return (
     <SectionCard
       title="Request tester"
-      description={`Send a manual request through the protected API gateway to verify authentication, response status, and rate-limit enforcement.${currentLimit === undefined ? "" : ` The backend currently reports a limit of ${currentLimit} request(s) per window.`}`}
-      actions={<Badge tone="info">Live API</Badge>}
+      description="Send real authenticated requests through the protected gateway endpoint (/gateway/{targetId}/) and inspect the actual status, headers, and response body."
+      actions={<Badge tone="info">Live gateway</Badge>}
     >
       <form
         noValidate
         onSubmit={handleSubmit}
         aria-busy={isRunning}
-        className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_auto] sm:items-end"
+        className="grid gap-4 sm:grid-cols-2 xl:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_8rem_auto] sm:items-end"
       >
+        <label className="block text-sm">
+          <span className="text-xs font-medium text-slate-600">Target ID</span>
+          <input
+            type="number"
+            aria-label="Target ID"
+            inputMode="numeric"
+            min={1}
+            step={1}
+            value={targetId}
+            onChange={(event) => setTargetId(event.target.value)}
+            disabled={isRunning}
+            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
+          />
+          <span className="mt-1 block text-[11px] text-slate-400" data-testid="target-name">
+            {targets.find((entry) => entry.id === Number(targetId))?.name ??
+              "Registered gateway target"}
+          </span>
+        </label>
+
         <label className="block text-sm">
           <span className="text-xs font-medium text-slate-600">Client ID</span>
           <input
@@ -316,9 +347,7 @@ export function RequestTester({
             spellCheck={false}
             className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
           />
-          <span className="mt-1 block text-[11px] text-slate-400">
-            Registered client ID used for authentication.
-          </span>
+          <span className="mt-1 block text-[11px] text-slate-400">Registered client ID.</span>
         </label>
 
         <label className="block text-sm">
@@ -333,16 +362,13 @@ export function RequestTester({
             spellCheck={false}
             className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
           />
-          <span className="mt-1 block text-[11px] text-slate-400">
-            Required for keyed clients. Held only for this run and never stored
-            in the browser.
+          <span className="mt-1 block text-[11px] leading-4 text-slate-500">
+            This is your gateway client key for mobile-app, stored in your local config file on this PC. It is never stored in browser.
           </span>
         </label>
 
         <label className="block text-sm">
-          <span className="text-xs font-medium text-slate-600">
-            Request count
-          </span>
+          <span className="text-xs font-medium text-slate-600">Request count</span>
           <input
             type="number"
             aria-label="Request count"
@@ -355,9 +381,7 @@ export function RequestTester({
             disabled={isRunning}
             className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm focus-ring disabled:cursor-not-allowed disabled:bg-slate-50"
           />
-          <span className="mt-1 block text-[11px] text-slate-400">
-            1-{MAX_REQUESTS} sequential requests.
-          </span>
+          <span className="mt-1 block text-[11px] text-slate-400">1-{MAX_REQUESTS} requests.</span>
         </label>
 
         <div className="flex items-center gap-2">
@@ -392,24 +416,15 @@ export function RequestTester({
       ) : null}
 
       {hasAuthFailure ? (
-        <Notice tone="danger" title="401 — Authentication failed" className="mt-4">
-          Use a registered client ID and its matching API key. In production, use{" "}
-          <span className="font-mono">smoke</span> with{" "}
-          <span className="font-mono">SMOKE_API_KEY</span>; in local development,
-          use <span className="font-mono">traffic-replay</span> with{" "}
-          <span className="font-mono">GATEWAY_REPLAY_API_KEY</span>. Secret
-          values are never shown or stored in the browser.
+        <Notice tone="danger" title="401 - Authentication failed" className="mt-4">
+          The client ID or API key was rejected. Use a registered gateway client and its matching key.
         </Notice>
       ) : null}
 
       {hasPermissionFailure ? (
-        <Notice
-          tone="warning"
-          title="403 — Client or target not permitted"
-          className="mt-4"
-        >
-          The client ID is not authorized for this gateway target. Check the
-          registered client and target configuration.
+        <Notice tone="warning" title="403 - Request denied" className="mt-4">
+          The upstream target or a gateway policy rejected the request. Check the
+          target ID and upstream response body.
         </Notice>
       ) : null}
 

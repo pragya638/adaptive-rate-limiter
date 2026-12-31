@@ -45,12 +45,12 @@ export function AnomalyHistoryChart({
         title={
           emptyTitle ??
           (data.length > 0
-            ? "No scored assessments in this range"
-            : "No scored assessments yet")
+            ? "No ML scores in this range"
+            : "No ML scores yet")
         }
         description={
           emptyDescription ??
-          "Anomaly scores appear after adaptive evaluations return an available ML assessment."
+          "ML scores appear after the backend completes an ML check."
         }
       />
     );
@@ -103,7 +103,7 @@ export function AnomalyHistoryChart({
         </ResponsiveContainer>
       </div>
       <ChartDataTable
-        caption="Anomaly assessments by evaluation time"
+        caption="ML check scores by evaluation time"
         getRowKey={(point) => point.key}
         rows={available}
         columns={[

@@ -94,7 +94,7 @@ export function gatewayAdaptiveFixture(
     initialLimit: 5,
     targets: [
       {
-        targetId: 34,
+        targetId: 2,
         configuredLimit: 5,
         currentLimit: 5,
         pendingRequests: 0,
@@ -114,11 +114,12 @@ export function gatewayAdaptiveFixture(
         anomalyScore: 0.5535128055524721,
         anomalyPrediction: "normal",
         lastAnomalyAt: "2026-12-22T12:46:00.066Z",
+        targetName: "Orders API",
       },
     ],
     recentDecisions: [
       {
-        targetId: 34,
+        targetId: 2,
         previousLimit: 4,
         newLimit: 5,
         currentRps: 0.06666666666666667,
@@ -128,7 +129,7 @@ export function gatewayAdaptiveFixture(
         reason: "Traffic stayed calm below the target range for the recovery window.",
       },
       {
-        targetId: 34,
+        targetId: 2,
         previousLimit: 4,
         newLimit: 3,
         currentRps: 5.2,
@@ -139,6 +140,64 @@ export function gatewayAdaptiveFixture(
       },
     ],
     ...overrides,
+  };
+}
+
+export function decisionLogFixture() {
+  return [
+    {
+      id: 2,
+      timestamp: "2026-12-27T13:35:02.795Z",
+      targetId: 2,
+      targetName: "Orders API",
+      previousLimit: 60,
+      newLimit: 45,
+      decision: "DECREASE_LIMIT",
+      reason: "Isolation Forest flagged anomalous traffic (score=0.692)",
+      mlScore: 0.692,
+      prediction: "anomaly",
+      ewmaRps: 1.36,
+      currentRps: 4.03,
+      errorRate: 0,
+      rejectionRate: 0.4959,
+    },
+    {
+      id: 1,
+      timestamp: "2026-12-27T13:34:31.656Z",
+      targetId: 2,
+      targetName: "Orders API",
+      previousLimit: 65,
+      newLimit: 60,
+      decision: "DECREASE_LIMIT",
+      reason: "Idle window: limit returns toward initial limit",
+      mlScore: 0.4775,
+      prediction: "normal",
+      ewmaRps: 0.215,
+      currentRps: 0,
+      errorRate: 0,
+      rejectionRate: 0,
+    },
+  ];
+}
+
+export function demoSceneFixture() {
+  return {
+    scene: "FLOOD",
+    running: true,
+    targetId: 2,
+    targetName: "Orders API",
+    startedAt: "2026-12-27T13:35:00Z",
+    finishedAt: null,
+    expected: "suspicious-client gets 429s, mobile-app stays 200; ML: anomaly, limit decreases",
+    targets: [
+      { id: 2, name: "Orders API" },
+      { id: 3, name: "Payments API" },
+    ],
+    error: null,
+    counts: {
+      "mobile-app": { status200: 6, status429: 0, other: 0, total: 6 },
+      "suspicious-client": { status200: 60, status429: 60, other: 0, total: 120 },
+    },
   };
 }
 

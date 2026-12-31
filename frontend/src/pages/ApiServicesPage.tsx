@@ -94,7 +94,7 @@ export function ApiServicesPage() {
           <MetricCard
             label="Observed targets"
             value={formatInteger(targets.length)}
-            helper="Targets seen in buffered gateway requests"
+            helper="Targets seen in recorded gateway requests"
             icon={ServerCog}
             tone="brand"
           />
@@ -124,7 +124,7 @@ export function ApiServicesPage() {
 
       <SectionCard
         title="Observed target services"
-        description="Target-level request counts and limiter outcomes from the buffered gateway log."
+        description="Target-level request counts and limiter outcomes from recorded gateway requests."
         noBodyPadding
       >
         {targets.length === 0 ? (
@@ -177,7 +177,7 @@ export function ApiServicesPage() {
 
       <SectionCard
         title="Observed endpoints"
-        description="Endpoint-level counts from the same buffered gateway request log."
+        description="Endpoint-level counts from the same recorded gateway requests."
         noBodyPadding
       >
         {endpoints.length === 0 ? (

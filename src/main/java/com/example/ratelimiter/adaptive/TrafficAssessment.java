@@ -11,6 +11,7 @@ public class TrafficAssessment {
     private final Double clientErrorRate;
     private final Long windowSequence;
     private final Double windowDurationSeconds;
+    private final Double rejectionRate;
 
     public TrafficAssessment(Double currentRequestRate, Double ewmaRequestRate, Double errorRate,
             Long totalRequests, Long allowedRequests, Long rejectedRequests) {
@@ -29,6 +30,15 @@ public class TrafficAssessment {
             Long totalRequests, Long allowedRequests, Long rejectedRequests,
             Long windowRequestCount, Double clientErrorRate,
             Long windowSequence, Double windowDurationSeconds) {
+        this(currentRequestRate, ewmaRequestRate, errorRate, totalRequests, allowedRequests,
+                rejectedRequests, windowRequestCount, clientErrorRate, windowSequence,
+                windowDurationSeconds, null);
+    }
+
+    public TrafficAssessment(Double currentRequestRate, Double ewmaRequestRate, Double errorRate,
+            Long totalRequests, Long allowedRequests, Long rejectedRequests,
+            Long windowRequestCount, Double clientErrorRate,
+            Long windowSequence, Double windowDurationSeconds, Double rejectionRate) {
         this.currentRequestRate = currentRequestRate;
         this.ewmaRequestRate = ewmaRequestRate;
         this.errorRate = errorRate;
@@ -39,6 +49,7 @@ public class TrafficAssessment {
         this.clientErrorRate = clientErrorRate;
         this.windowSequence = windowSequence;
         this.windowDurationSeconds = windowDurationSeconds;
+        this.rejectionRate = rejectionRate;
     }
 
     public static TrafficAssessment empty() {
@@ -83,6 +94,11 @@ public class TrafficAssessment {
 
     public Double getWindowDurationSeconds() {
         return windowDurationSeconds;
+    }
+
+    /** Proportion of HTTP 429 rate-limit rejections in the completed window. */
+    public Double getRejectionRate() {
+        return rejectionRate;
     }
 
     /**

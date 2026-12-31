@@ -9,8 +9,9 @@ import type {
 import {
   EMPTY_VALUE,
   formatDateTime,
-  formatDecimal,
   formatInteger,
+  formatScore,
+  ML_SCORE_GUIDE,
   titleCase,
 } from "../../lib/format";
 import { Badge, type BadgeTone } from "../ui/Badge";
@@ -205,7 +206,7 @@ export function GatewayAdaptiveSummaryCard({
                   Latest target ML score
                 </dt>
                 <dd className="mt-0.5 font-mono font-semibold text-slate-900">
-                  {formatDecimal(target.anomalyScore)}
+                  {formatScore(target.anomalyScore)}
                 </dd>
               </div>
               <div>
@@ -227,10 +228,11 @@ export function GatewayAdaptiveSummaryCard({
                 </dd>
               </div>
             </dl>
-            <p className="mt-4 border-t border-slate-100 pt-3 text-[11px] leading-5 text-slate-400">
-              The ML score is the latest gateway target assessment and is not a
-              calibrated probability. A score alone does not prove a limit change;
-              only backend-reported decisions establish that relationship.
+            <p className="mt-3 text-[11px] font-medium text-slate-600">{ML_SCORE_GUIDE}</p>
+            <p className="mt-2 border-t border-slate-100 pt-3 text-[11px] leading-5 text-slate-400">
+               The ML score is the latest gateway ML check and is not a
+               calibrated probability. A score alone does not prove a limit change;
+               only backend-reported decisions establish that relationship.
             </p>
           </div>
         </>
@@ -249,16 +251,20 @@ export function GatewayAnomalyCard({
   const anomalyDecision = status?.recentDecisions.find(
     (entry) => entry.trend === "ANOMALY",
   );
+  const latestLimitChange = status?.recentDecisions.find(
+    (entry) => entry.previousLimit !== entry.newLimit,
+  );
+  const mlSawAnomaly = Boolean(target?.anomaly || anomalyDecision);
 
   if (!status || !target) {
     return (
       <SectionCard
-        title="Gateway target anomaly assessment"
-        description="Isolation Forest result reported for gateway targets by /api/gateway/adaptive."
+        title="Gateway target ML check"
+        description="ML check reported for gateway targets by /api/gateway/adaptive."
       >
         <QueryFallback
           query={query}
-          title="Gateway anomaly assessment unavailable"
+          title="Gateway ML check unavailable"
         />
       </SectionCard>
     );
@@ -266,8 +272,8 @@ export function GatewayAnomalyCard({
 
   return (
     <SectionCard
-      title="Gateway target anomaly assessment"
-      description={`Isolation Forest result for gateway target #${formatInteger(target.targetId)}, separate from the global limiter assessment.`}
+      title="Gateway target ML check"
+      description={`ML check for gateway target #${formatInteger(target.targetId)}, evaluated ${formatDateTime(target.lastEvaluatedAt)}. Separate from the global limiter; the last ML score stays visible when traffic is idle.`}
       actions={
         <Badge tone={target.anomaly ? "danger" : "success"} dot>
           {target.anomaly ? "Anomaly" : titleCase(target.anomalyPrediction) || "Normal"}
@@ -292,7 +298,7 @@ export function GatewayAnomalyCard({
         <div>
           <dt className="text-xs font-medium text-slate-500">Anomaly score</dt>
           <dd className="mt-0.5 font-mono font-semibold text-slate-900">
-            {formatDecimal(target.anomalyScore)}
+            {formatScore(target.anomalyScore)}
           </dd>
         </div>
         <div>
@@ -314,26 +320,55 @@ export function GatewayAnomalyCard({
             </Badge>
           ) : null}
         </div>
-        {anomalyDecision ? (
-          <div className="mt-3">
-            <DecisionTransition decision={anomalyDecision} />
-            <p className="mt-3 text-xs leading-5 text-slate-600">
-              {anomalyDecision.reason}
-            </p>
+        {anomalyDecision || latestLimitChange || mlSawAnomaly ? (
+          <div className="mt-3 space-y-3">
+            {anomalyDecision ? (
+              <div>
+                <DecisionTransition decision={anomalyDecision} />
+                <p className="mt-2 text-xs leading-5 text-slate-600">
+                  {anomalyDecision.reason} · {formatDateTime(anomalyDecision.timestamp)}
+                </p>
+              </div>
+            ) : null}
+            {latestLimitChange && latestLimitChange !== anomalyDecision ? (
+              <div className="rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-700 ring-1 ring-slate-200">
+                <p className="font-semibold text-slate-900">
+                  Limit {formatInteger(latestLimitChange.previousLimit)} →{" "}
+                  {formatInteger(latestLimitChange.newLimit)} at{" "}
+                  {formatDateTime(latestLimitChange.timestamp)}
+                </p>
+                <p className="mt-1">
+                  {latestLimitChange.reason}
+                  {mlSawAnomaly
+                    ? ` The ML check also flagged unusual traffic (score ${formatScore(target.anomalyScore)})${target.lastAnomalyAt ? ` at ${formatDateTime(target.lastAnomalyAt)}` : ""}, but this limit change came from the traffic-spike rule, not the ML rule.`
+                    : ""}
+                </p>
+              </div>
+            ) : null}
+            {!anomalyDecision && !latestLimitChange && mlSawAnomaly ? (
+              <p className="text-xs leading-5 text-slate-600">
+                The ML check flagged unusual traffic (score{" "}
+                {formatScore(target.anomalyScore)}
+                {target.lastAnomalyAt
+                  ? ` at ${formatDateTime(target.lastAnomalyAt)}`
+                  : ""}
+                ), but the limit did not change.
+              </p>
+            ) : null}
           </div>
         ) : (
           <div className="mt-3">
             <EmptyState
               compact
               icon={<ShieldAlert aria-hidden="true" className="h-5 w-5" />}
-              title="No anomaly-linked decision reported"
-              description="The backend has not reported a recent gateway decision with trend=ANOMALY."
+              title="No limit change or ML anomaly yet"
+              description="Nothing unusual has been flagged and no gateway limit has changed for this target yet."
             />
           </div>
         )}
         <p className="mt-3 text-[11px] leading-5 text-slate-400">
-          Shown only when the backend classifies a decision as ANOMALY. Other
-          assessments are not treated as proof that a limit changed.
+          Per-target ML check (may differ from the global limiter). A limit change
+          is shown here only when the backend reports one.
         </p>
       </div>
 
@@ -356,10 +391,11 @@ export function GatewayAnomalyCard({
           </div>
           <div>
             <dt className="font-medium text-slate-500">
-              Consecutive normal windows
+              Consecutive calm windows
             </dt>
             <dd className="mt-0.5 font-mono font-semibold text-slate-900">
               {formatInteger(target.consecutiveNormalWindows)}
+              <span className="ml-1 font-sans text-[11px] font-normal text-slate-500">(recovery-growth counter)</span>
             </dd>
           </div>
           <div>
@@ -370,8 +406,11 @@ export function GatewayAnomalyCard({
           </div>
         </dl>
         <p className="mt-3 text-[11px] leading-5 text-slate-400">
-          Backend-reported target state. Calm/recovery decisions are listed in
-          the recent gateway decisions table below.
+          Backend-reported target state. The consecutive calm counter tracks
+          sustained low-error windows with meaningful traffic used for gradual
+          limit growth; it resets to 0 on idle or spiky windows, so 0 does not
+           imply an ML "Normal" check is missing. Calm/recovery decisions
+          are listed in the recent gateway decisions table below.
         </p>
       </div>
     </SectionCard>

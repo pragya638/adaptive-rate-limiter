@@ -3,6 +3,7 @@ import type { DashboardHistory } from "../api/types";
 export const TIME_RANGE_OPTIONS = [
   { key: "all", label: "All retained", durationMs: null },
   { key: "5m", label: "Last 5 min", durationMs: 5 * 60 * 1000 },
+  { key: "10m", label: "Last 10 min", durationMs: 10 * 60 * 1000 },
   { key: "15m", label: "Last 15 min", durationMs: 15 * 60 * 1000 },
   { key: "1h", label: "Last 1 hour", durationMs: 60 * 60 * 1000 },
 ] as const;

@@ -4,7 +4,8 @@ import type { AdaptiveStatus } from "../../api/types";
 import {
   EMPTY_VALUE,
   formatDateTime,
-  formatDecimal,
+  formatScore,
+  ML_SCORE_GUIDE,
   titleCase,
 } from "../../lib/format";
 import { Badge } from "../ui/Badge";
@@ -21,14 +22,14 @@ export function AnomalySummaryCard({
   if (!status?.enabled) {
     return (
       <SectionCard
-        title="Latest anomaly assessment"
-        description="Global limiter Isolation Forest output from the latest adaptive evaluation, separate from gateway target status."
+        title="Latest ML check (global limiter)"
+        description="Global limiter ML check from the latest evaluation. Separate from gateway target status below."
       >
         <EmptyState
           compact
           icon={<CircleHelp aria-hidden="true" className="h-5 w-5" />}
           title="Adaptive mode is inactive"
-          description="The backend is running in static mode, so no anomaly assessments are produced."
+          description="The backend is running in static mode, so ML checks are not run."
         />
       </SectionCard>
     );
@@ -37,14 +38,14 @@ export function AnomalySummaryCard({
   if (!anomaly) {
     return (
       <SectionCard
-        title="Latest anomaly assessment"
-        description="Global limiter Isolation Forest output from the latest adaptive evaluation, separate from gateway target status."
+        title="Latest ML check (global limiter)"
+        description="Global limiter ML check from the latest evaluation. Separate from gateway target status below."
       >
         <EmptyState
           compact
           icon={<Activity aria-hidden="true" className="h-5 w-5" />}
-          title="No assessment yet"
-          description="Adaptive mode is enabled, but the backend has not completed an evaluation window yet."
+          title="No ML check yet"
+          description="Adaptive mode is enabled, but the backend has not finished an evaluation window yet."
         />
       </SectionCard>
     );
@@ -53,15 +54,15 @@ export function AnomalySummaryCard({
   if (!anomaly.available) {
     return (
       <SectionCard
-        title="Latest anomaly assessment"
-        description="Global limiter Isolation Forest output from the latest adaptive evaluation, separate from gateway target status."
+        title="Latest ML check (global limiter)"
+        description="Global limiter ML check from the latest evaluation. Separate from gateway target status below."
         actions={<Badge tone="warning" dot>ML unavailable</Badge>}
       >
         <EmptyState
           compact
           icon={<CircleHelp aria-hidden="true" className="h-5 w-5" />}
-          title="Assessment unavailable"
-          description="The ML assessment was not available for the latest evaluation. The backend may have applied a fallback decision."
+          title="ML check unavailable"
+          description="The ML check did not return a result for the latest evaluation. The backend used its fallback rule."
         />
       </SectionCard>
     );
@@ -71,8 +72,8 @@ export function AnomalySummaryCard({
 
   return (
     <SectionCard
-      title="Latest anomaly assessment"
-      description="Isolation Forest output from the latest adaptive evaluation."
+      title="Latest ML check (global limiter)"
+      description="Global limiter ML check from the latest evaluation. Separate from per-target gateway ML checks below."
       actions={
         <Badge tone={isAnomaly ? "danger" : "success"} dot>
           {isAnomaly ? "Anomaly" : "Normal"}
@@ -103,7 +104,7 @@ export function AnomalySummaryCard({
           <div>
             <dt className="text-xs font-medium text-slate-500">Anomaly score</dt>
             <dd className="mt-0.5 font-mono font-semibold text-slate-900">
-              {formatDecimal(anomaly.anomalyScore)}
+              {formatScore(anomaly.anomalyScore)}
             </dd>
           </div>
           <div>
@@ -122,9 +123,10 @@ export function AnomalySummaryCard({
           </div>
         </dl>
       </div>
-      <p className="mt-4 border-t border-slate-100 pt-3 text-[11px] leading-5 text-slate-400">
-        The Isolation Forest score is not a calibrated probability. Higher values
-        indicate more anomalous traffic.
+      <p className="mt-3 text-[11px] font-medium text-slate-600">{ML_SCORE_GUIDE}</p>
+      <p className="mt-2 border-t border-slate-100 pt-3 text-[11px] leading-5 text-slate-400">
+        Isolation Forest score (technical detail): not a calibrated probability.
+        Higher values mean more unusual traffic.
       </p>
     </SectionCard>
   );

@@ -1,53 +1,63 @@
-import {
-  Activity,
-  CircleGauge,
-  ShieldCheck,
-  ShieldX,
-} from "lucide-react";
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
-import { apiErrorMessage } from "../api/client";
-import { RequestOutcomeChart } from "../components/charts/RequestOutcomeChart";
-import { TrafficTrendChart } from "../components/charts/TrafficTrendChart";
-import { AnomalySummaryCard } from "../components/dashboard/AnomalySummaryCard";
-import { DecisionSummaryCard } from "../components/dashboard/DecisionSummaryCard";
-import { GatewayAdaptiveSummaryCard } from "../components/dashboard/GatewayAdaptivePanel";
+import { api, apiErrorMessage } from "../api/client";
+import { DemoDashboard } from "../components/dashboard/DemoDashboard";
 import { HistoryNotice } from "../components/dashboard/HistoryNotice";
 import { StaleDataBanner } from "../components/dashboard/StaleDataBanner";
-import { EmptyState } from "../components/ui/EmptyState";
 import { ErrorState } from "../components/ui/ErrorState";
 import { LoadingState } from "../components/ui/LoadingState";
-import { MetricCard } from "../components/ui/MetricCard";
 import { PageHeader } from "../components/ui/PageHeader";
-import { SectionCard } from "../components/ui/SectionCard";
 import { useDashboardData } from "../hooks/useDashboardData";
-import {
-  formatInteger,
-  formatPercent,
-  formatRate,
-} from "../lib/format";
 
 export function OverviewPage() {
+  const queryClient = useQueryClient();
   const {
-    metricsQuery,
-    statusQuery,
     gatewayAdaptiveQuery,
+    decisionLogQuery,
+    demoSceneQuery,
     historyQuery,
-    trafficHistory,
   } = useDashboardData();
-  const metrics = metricsQuery.data;
-  const status = statusQuery.data;
-  const isInitialLoading =
-    metricsQuery.isPending && statusQuery.isPending;
-  const isFullyOffline =
-    metricsQuery.isError && statusQuery.isError && !metrics && !status;
+  const [sceneError, setSceneError] = useState<string | null>(null);
+  const status = gatewayAdaptiveQuery.data;
+  const isInitialLoading = gatewayAdaptiveQuery.isPending && !status;
+  const isFullyOffline = gatewayAdaptiveQuery.isError && !status;
+
+  async function refreshLive() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["gateway-adaptive-status"] }),
+      queryClient.invalidateQueries({ queryKey: ["gateway-decision-log"] }),
+      queryClient.invalidateQueries({ queryKey: ["gateway-demo-scene"] }),
+    ]);
+  }
+
+  async function onStartScene(sceneId: string, targetId: number) {
+    setSceneError(null);
+    try {
+      await api.startDemoScene(sceneId, targetId);
+      await refreshLive();
+    } catch (error) {
+      setSceneError(apiErrorMessage(error));
+    }
+  }
+
+  async function onStopScene() {
+    setSceneError(null);
+    try {
+      await api.stopDemoScene();
+      await refreshLive();
+    } catch (error) {
+      setSceneError(apiErrorMessage(error));
+    }
+  }
 
   if (isInitialLoading) {
     return (
       <div className="space-y-6">
         <PageHeader
-          eyebrow="Operations"
-          title="Overview"
-          description="A consolidated, read-only snapshot of the rate limiter, traffic monitoring, and adaptive controller."
+          eyebrow="Guided demo"
+          title="Adaptive Rate Limiter"
+          description="Live dashboard driven by real gateway traffic."
         />
         <LoadingState />
       </div>
@@ -58,173 +68,44 @@ export function OverviewPage() {
     return (
       <div className="space-y-6">
         <PageHeader
-          eyebrow="Operations"
-          title="Overview"
-          description="A consolidated, read-only snapshot of the rate limiter, traffic monitoring, and adaptive controller."
+          eyebrow="Guided demo"
+          title="Adaptive Rate Limiter"
+          description="Live dashboard driven by real gateway traffic."
         />
         <ErrorState
           title="Backend offline"
-          message={apiErrorMessage(metricsQuery.error ?? statusQuery.error)}
-          onRetry={() => {
-            void metricsQuery.refetch();
-            void statusQuery.refetch();
-          }}
-          isRetrying={metricsQuery.isFetching || statusQuery.isFetching}
+          message={apiErrorMessage(gatewayAdaptiveQuery.error)}
+          onRetry={() => void gatewayAdaptiveQuery.refetch()}
+          isRetrying={gatewayAdaptiveQuery.isFetching}
         />
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
-        eyebrow="Operations"
-        title="Overview"
-        description="A consolidated, read-only snapshot of the rate limiter, traffic monitoring, and adaptive controller. Values are reported by the running backend."
+        eyebrow="Guided demo"
+        title="Adaptive Rate Limiter"
+        description="Real gateway traffic, live limits, ML detection and a persisted decision log. Auto-refreshes every few seconds."
       />
 
       <StaleDataBanner
-        dataUpdatedAt={metricsQuery.dataUpdatedAt}
-        isError={metricsQuery.isError || statusQuery.isError}
+        dataUpdatedAt={gatewayAdaptiveQuery.dataUpdatedAt}
+        isError={gatewayAdaptiveQuery.isError}
       />
 
-      {metricsQuery.isError && !metrics ? (
-        <ErrorState
-          title="Metrics unavailable"
-          message={apiErrorMessage(metricsQuery.error)}
-          onRetry={() => void metricsQuery.refetch()}
-          isRetrying={metricsQuery.isFetching}
-        />
-      ) : (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <MetricCard
-              label="Global adaptive limit"
-              value={`${formatInteger(status?.currentLimit)} / window`}
-              helper={
-                status
-                  ? "Requests allowed per global window"
-                  : "Global adaptive status is unavailable"
-              }
-              icon={CircleGauge}
-              tone="brand"
-              unavailable={!status}
-            />
-            <MetricCard
-              label="Current request rate"
-              value={formatRate(metrics?.currentRequestRate)}
-              helper="Rate for the last completed monitoring window"
-              icon={Activity}
-              tone="violet"
-              unavailable={!metrics}
-            />
-            <MetricCard
-              label="Allowed requests"
-              value={formatInteger(metrics?.allowedRequests)}
-              helper="Cumulative limiter approvals"
-              icon={ShieldCheck}
-              tone="emerald"
-              unavailable={!metrics}
-            />
-            <MetricCard
-              label="Rate-limited requests"
-              value={formatInteger(metrics?.rejectedRequests)}
-              helper="Cumulative HTTP 429 responses emitted by the limiter"
-              icon={ShieldX}
-              tone="rose"
-              unavailable={!metrics}
-            />
-          </div>
+      <DemoDashboard
+        status={status}
+        initialLimit={status?.initialLimit ?? 60}
+        decisionLog={decisionLogQuery.data ?? []}
+        scene={demoSceneQuery.data}
+        sceneError={sceneError}
+        onStartScene={(sceneId, targetId) => void onStartScene(sceneId, targetId)}
+        onStopScene={() => void onStopScene()}
+      />
 
-          <GatewayAdaptiveSummaryCard query={gatewayAdaptiveQuery} />
-
-          <div className="grid gap-4 xl:grid-cols-[1.6fr_1fr]">
-            <SectionCard
-              title="Traffic rate"
-              description="Current and EWMA request rates from completed monitoring windows."
-            >
-              <TrafficTrendChart data={trafficHistory} />
-              {trafficHistory.length === 1 ? (
-                <p className="mt-1 text-center text-[11px] text-slate-400">
-                  One window observed. The trend appears after the next completed
-                  window.
-                </p>
-              ) : null}
-            </SectionCard>
-
-            <SectionCard
-              title="Request outcomes"
-              description="Cumulative limiter outcomes."
-            >
-              <RequestOutcomeChart metrics={metrics} />
-            </SectionCard>
-          </div>
-
-          <div className="grid gap-4 xl:grid-cols-2">
-            {statusQuery.isError && !status ? (
-              <SectionCard title="Adaptive status unavailable">
-                <EmptyState
-                  compact
-                  title="Status endpoint unavailable"
-                  description={apiErrorMessage(statusQuery.error)}
-                />
-              </SectionCard>
-            ) : (
-              <AnomalySummaryCard status={status} />
-            )}
-            {statusQuery.isError && !status ? (
-              <SectionCard title="Adaptive decisions unavailable">
-                <EmptyState
-                  compact
-                  title="Status endpoint unavailable"
-                  description={apiErrorMessage(statusQuery.error)}
-                />
-              </SectionCard>
-            ) : (
-              <DecisionSummaryCard status={status} />
-            )}
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className="card p-4">
-              <p className="text-xs font-medium text-slate-500">
-                Window requests
-              </p>
-              <p className="mt-1 text-lg font-semibold text-slate-900">
-                {formatInteger(metrics?.windowRequestCount)}
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-400">
-                Last completed window
-              </p>
-            </div>
-            <div className="card p-4">
-              <p className="text-xs font-medium text-slate-500">
-                Cumulative error rate
-              </p>
-              <p className="mt-1 text-lg font-semibold text-slate-900">
-                {formatPercent(metrics?.errorRate)}
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-400">
-                Includes rate-limit 429 responses
-              </p>
-            </div>
-            <div className="card p-4">
-              <p className="text-xs font-medium text-slate-500">
-                Window client-error rate
-              </p>
-              <p className="mt-1 text-lg font-semibold text-slate-900">
-                {formatPercent(metrics?.clientErrorRate)}
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-400">
-                Excludes 429 responses
-              </p>
-            </div>
-          </div>
-
-          <HistoryNotice historyQuery={historyQuery} />
-        </>
-      )}
-
+      <HistoryNotice historyQuery={historyQuery} />
     </div>
   );
 }

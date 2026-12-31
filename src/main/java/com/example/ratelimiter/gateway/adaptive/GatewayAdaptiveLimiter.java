@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -23,9 +24,14 @@ import com.example.ratelimiter.monitoring.EwmaCalculator;
  * <p>Only real gateway requests are counted. A request is recorded when it has
  * a valid target and is about to be checked by the target limiter, so the
  * observed rate describes traffic that would otherwise reach the upstream.
- * Every observation window produces an EWMA sample; a sustained calm period
- * recovers the limit gradually, while a spike reduces it within the configured
- * bounds and cooldown.
+ * HTTP 429 rate-limit rejections are tracked separately as
+ * {@code windowRejectionRate} and excluded from {@code windowErrorRate}.
+ * Every observation window produces an EWMA sample; sustained calm traffic with
+ * meaningful utilisation (at least {@value #MIN_REAL_TRAFFIC_RATE_PER_SECOND}
+ * req/s and {@value #MEANINGFUL_UTILISATION_RATIO} of the effective limit)
+ * recovers the limit gradually, while idle windows never increase the limit and
+ * step it back toward the initial limit. A spike reduces it within the
+ * configured bounds and cooldown.
  *
  * <p>The current effective limit is shared through
  * {@link GatewayAdaptiveLimitStore}. The gateway reads that value before each
@@ -35,6 +41,11 @@ import com.example.ratelimiter.monitoring.EwmaCalculator;
 public class GatewayAdaptiveLimiter {
 
     private static final Logger log = LoggerFactory.getLogger(GatewayAdaptiveLimiter.class);
+
+    /** Minimum observed RPS for calm traffic to count as real utilisation. */
+    static final double MIN_REAL_TRAFFIC_RATE_PER_SECOND = 0.05;
+    /** Minimum share of the effective limit that calm traffic must use to recover. */
+    static final double MEANINGFUL_UTILISATION_RATIO = 0.10;
 
     public enum Trend {
         INSUFFICIENT_DATA,
@@ -51,14 +62,22 @@ public class GatewayAdaptiveLimiter {
 
     private final GatewayAdaptiveProperties properties;
     private final GatewayAdaptiveLimitStore limitStore;
+    private final GatewayDecisionLogStore decisionLogStore;
     private final Clock clock;
     private final ConcurrentHashMap<Long, TargetState> targets = new ConcurrentHashMap<>();
     private final Deque<GatewayAdaptiveDecision> recentDecisions = new ArrayDeque<>();
 
     public GatewayAdaptiveLimiter(GatewayAdaptiveProperties properties,
             GatewayAdaptiveLimitStore limitStore, Clock clock) {
+        this(properties, limitStore, null, clock);
+    }
+
+    @Autowired
+    public GatewayAdaptiveLimiter(GatewayAdaptiveProperties properties,
+            GatewayAdaptiveLimitStore limitStore, GatewayDecisionLogStore decisionLogStore, Clock clock) {
         this.properties = properties;
         this.limitStore = limitStore;
+        this.decisionLogStore = decisionLogStore;
         this.clock = clock;
         properties.validate();
         new EwmaCalculator(properties.getEwmaAlpha());
@@ -75,6 +94,20 @@ public class GatewayAdaptiveLimiter {
         TargetState state = targetState(targetId, configuredLimit);
         if (state != null) {
             state.pendingRequests.incrementAndGet();
+        }
+    }
+
+    /**
+     * Records an HTTP 429 rate-limit rejection for the target. These are
+     * counted in {@code rejection_rate} and excluded from {@code error_rate}.
+     */
+    public void recordRejection(long targetId) {
+        if (!isAdaptiveEnabled()) {
+            return;
+        }
+        TargetState state = targets.get(targetId);
+        if (state != null) {
+            state.windowRejections.incrementAndGet();
         }
     }
 
@@ -146,10 +179,14 @@ public class GatewayAdaptiveLimiter {
                     instantOrNull(state.lastDecisionEpochMillis),
                     state.lastWindowRequests,
                     windowErrorRate(state),
+                    windowRejectionRate(state),
                     state.lastAnomaly,
                     state.lastAnomalyScore,
                     state.lastAnomalyPrediction,
-                    instantOrNull(state.lastAnomalyEvaluatedEpochMillis)));
+                    instantOrNull(state.lastAnomalyEvaluatedEpochMillis),
+                    decisionLogStore == null
+                            ? "Target " + entry.getKey()
+                            : decisionLogStore.targetName(entry.getKey())));
         }
         snapshots.sort((left, right) -> Long.compare(left.targetId(), right.targetId()));
         List<GatewayAdaptiveDecision> decisions;
@@ -178,6 +215,7 @@ public class GatewayAdaptiveLimiter {
     private void applyWindow(long targetId, TargetState state, long nowMillis) {
         long pending = state.pendingRequests.getAndSet(0);
         state.lastWindowRequests = pending;
+        state.lastWindowRejections = state.windowRejections.getAndSet(0);
         state.lastWindowErrors = state.windowErrors.getAndSet(0);
         long previousEvaluation = state.lastEvaluationMillis.getAndSet(nowMillis);
         long elapsedMillis = nowMillis - previousEvaluation;
@@ -222,23 +260,60 @@ public class GatewayAdaptiveLimiter {
             if (isSpike(observedRate, previousEwma)) {
                 nextNormal = 0;
                 nextGrowth = 0;
-                if (!cooldownElapsed) {
-                    reason = "Rising traffic detected but cooldown is active";
+                double rejectionRate = windowRejectionRate(state);
+                double errorRate = windowErrorRate(state);
+                boolean legitimateLowErrorBurst = observedRate <= 8.0
+                        && errorRate <= 0.05
+                        && rejectionRate <= 0.10
+                        && !state.lastAnomaly;
+                if (legitimateLowErrorBurst) {
+                    reason = observedRate <= 1.0
+                            ? "Normal traffic within safe range; keeping limit"
+                            : "Legit burst (low errors/rejections); keeping limit";
+                } else if (!cooldownElapsed) {
+                    reason = "Spike/flood traffic detected but cooldown is active";
                 } else {
                     int decrease = decreaseAmount(current);
                     int decreased = Math.max(bounds.minLimit, current - decrease);
                     if (decreased != current) {
                         nextLimit = decreased;
                         nextChanged = nowMillis;
-                        reason = "Rising traffic: observed RPS exceeded EWMA spike threshold";
+                        reason = "Spike/flood traffic: observed RPS exceeded EWMA spike threshold";
                     } else {
-                        reason = "Rising traffic detected but limit already at minimum bound";
+                        reason = "Spike/flood traffic detected but limit already at minimum bound";
                     }
                 }
-            } else if (isCalm(observedRate, previousEwma)) {
-                nextNormal = normalWindows + 1;
+            } else if (pending == 0L) {
+                nextNormal = 0;
                 nextGrowth = 0;
-                if (nextNormal < properties.getRecoveryWindows()) {
+                if (!cooldownElapsed) {
+                    reason = "Idle window but cooldown is active";
+                } else if (current != bounds.initialLimit) {
+                    int recovered = current > bounds.initialLimit
+                            ? Math.max(bounds.initialLimit,
+                                    current - properties.getIncreaseStep())
+                            : Math.min(bounds.initialLimit,
+                                    current + properties.getIncreaseStep());
+                    if (recovered != current) {
+                        nextLimit = recovered;
+                        nextChanged = nowMillis;
+                        reason = "Idle window: limit returns toward initial limit";
+                    } else {
+                        reason = "Idle window: limit already at initial limit";
+                    }
+                } else {
+                    reason = "Idle window: no limit increase";
+                }
+            } else if (isCalm(observedRate, previousEwma)) {
+                long requiredRequests = Math.max(1L,
+                        (long) Math.ceil(current * MEANINGFUL_UTILISATION_RATIO));
+                boolean meaningfulUtilisation = observedRate >= MIN_REAL_TRAFFIC_RATE_PER_SECOND
+                        && pending >= requiredRequests;
+                nextNormal = meaningfulUtilisation ? normalWindows + 1 : 0;
+                nextGrowth = 0;
+                if (!meaningfulUtilisation) {
+                    reason = "Calm traffic below meaningful utilisation threshold; keeping limit";
+                } else if (nextNormal < properties.getRecoveryWindows()) {
                     reason = "Calm traffic observed; waiting for sustained recovery windows";
                 } else if (!cooldownElapsed) {
                     reason = "Calm traffic sustained but cooldown is active";
@@ -272,10 +347,11 @@ public class GatewayAdaptiveLimiter {
                     : Decision.KEEP_LIMIT;
             state.lastDecision = applied;
             state.lastDecisionEpochMillis = nowMillis;
+            recordDecision(targetId, state, current, updated.value(), applied.name(),
+                    observedRate, state.ewma.getSmoothed(), windowErrorRate(state),
+                    windowRejectionRate(state), state.trend.name(),
+                    instantOrNull(nowMillis), reason);
             if (applied != Decision.KEEP_LIMIT) {
-                recordDecision(new GatewayAdaptiveDecision(targetId, current, updated.value(),
-                        observedRate, state.ewma.getSmoothed(), state.trend.name(),
-                        instantOrNull(nowMillis), reason));
                 log.debug("Gateway adaptive limit for target {} changed {} -> {} ({})",
                         targetId, current, updated.value(), applied);
             }
@@ -353,9 +429,11 @@ public class GatewayAdaptiveLimiter {
             if (updated.value() < current) {
                 state.lastDecision = Decision.DECREASE_LIMIT;
                 state.lastDecisionEpochMillis = nowMillis;
-                recordDecision(new GatewayAdaptiveDecision(targetId, current, updated.value(),
-                        state.lastObservedRate, state.ewma.getSmoothed(), "ANOMALY",
-                        instantOrNull(nowMillis), reason));
+                recordDecision(targetId, state, current, updated.value(),
+                        Decision.DECREASE_LIMIT.name(), state.lastObservedRate,
+                        state.ewma.getSmoothed(), windowErrorRate(state),
+                        windowRejectionRate(state), "ANOMALY",
+                        instantOrNull(nowMillis), reason, score);
                 log.info("Gateway ML anomaly reduced limit for target {} {} -> {} (score={})",
                         targetId, current, updated.value(), score);
                 return true;
@@ -365,11 +443,20 @@ public class GatewayAdaptiveLimiter {
     }
 
     private static double windowErrorRate(TargetState state) {
+        long forwarded = state.lastWindowRequests - state.lastWindowRejections;
+        if (forwarded <= 0L) {
+            return 0.0;
+        }
+        double rate = state.lastWindowErrors / (double) forwarded;
+        return Math.max(0.0, Math.min(1.0, rate));
+    }
+
+    private static double windowRejectionRate(TargetState state) {
         long requests = state.lastWindowRequests;
         if (requests <= 0L) {
             return 0.0;
         }
-        double rate = state.lastWindowErrors / (double) requests;
+        double rate = state.lastWindowRejections / (double) requests;
         return Math.max(0.0, Math.min(1.0, rate));
     }
 
@@ -377,12 +464,32 @@ public class GatewayAdaptiveLimiter {
         return properties.isEnabled() && properties.getMode() == GatewayAdaptiveProperties.Mode.ADAPTIVE;
     }
 
-    private void recordDecision(GatewayAdaptiveDecision decision) {
+    private void recordDecision(long targetId, TargetState state, int previousLimit, int newLimit,
+            String decisionName, double currentRps, double ewmaRps, double errorRate,
+            double rejectionRate, String trend, Instant timestamp, String reason) {
+        recordDecision(targetId, state, previousLimit, newLimit, decisionName, currentRps,
+                ewmaRps, errorRate, rejectionRate, trend, timestamp, reason, state.lastAnomalyScore);
+    }
+
+    private void recordDecision(long targetId, TargetState state, int previousLimit, int newLimit,
+            String decisionName, double currentRps, double ewmaRps, double errorRate,
+            double rejectionRate, String trend, Instant timestamp, String reason, Double mlScore) {
+        boolean anomalyTrend = "ANOMALY".equals(trend);
+        String prediction = anomalyTrend ? "anomaly" : state.lastAnomalyPrediction;
+        GatewayAdaptiveDecision decision = new GatewayAdaptiveDecision(targetId, previousLimit, newLimit,
+                decisionName, currentRps, ewmaRps, mlScore, prediction,
+                errorRate, rejectionRate, trend, timestamp, reason);
         synchronized (recentDecisions) {
             recentDecisions.addFirst(decision);
-            while (recentDecisions.size() > 20) {
+            while (recentDecisions.size() > 50) {
                 recentDecisions.removeLast();
             }
+        }
+        if (decisionLogStore != null && timestamp != null) {
+            decisionLogStore.save(new GatewayDecisionLogEntry(
+                    0L, timestamp, targetId, null, previousLimit, newLimit,
+                    decisionName, reason, mlScore, prediction, ewmaRps,
+                    currentRps, errorRate, rejectionRate));
         }
     }
 
@@ -434,9 +541,9 @@ public class GatewayAdaptiveLimiter {
 
     private Bounds bounded(int configuredLimit) {
         int ceiling = Math.max(1, configuredLimit);
-        int min = Math.min(Math.max(1, properties.getMinLimit()), ceiling);
-        int max = Math.max(min, Math.min(properties.getMaxLimit(), ceiling));
-        int initial = Math.max(min, Math.min(max, properties.getInitialLimit()));
+        int max = Math.max(ceiling, Math.max(1, properties.getMaxLimit()));
+        int min = Math.min(Math.max(1, properties.getMinLimit()), max);
+        int initial = clamp(Math.min(ceiling, properties.getInitialLimit()), min, max);
         return new Bounds(min, max, initial);
     }
 
@@ -453,12 +560,14 @@ public class GatewayAdaptiveLimiter {
 
     private static final class TargetState {
         private final AtomicLong pendingRequests = new AtomicLong();
+        private final AtomicLong windowRejections = new AtomicLong();
         private final AtomicLong windowErrors = new AtomicLong();
         private final AtomicLong lastEvaluationMillis;
         private final EwmaCalculator ewma;
         private volatile int configuredLimit;
         private volatile double lastObservedRate;
         private volatile long lastWindowRequests;
+        private volatile long lastWindowRejections;
         private volatile long lastWindowErrors;
         private volatile Trend trend = Trend.INSUFFICIENT_DATA;
         private volatile Decision lastDecision = Decision.KEEP_LIMIT;

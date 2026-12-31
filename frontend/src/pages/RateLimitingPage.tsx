@@ -15,7 +15,6 @@ import { apiErrorMessage } from "../api/client";
 import { LimitTimelineChart } from "../components/charts/LimitTimelineChart";
 import { DecisionSummaryCard } from "../components/dashboard/DecisionSummaryCard";
 import { HistoryNotice } from "../components/dashboard/HistoryNotice";
-import { RequestTester } from "../components/rate-limiting/RequestTester";
 import { StaleDataBanner } from "../components/dashboard/StaleDataBanner";
 import { Badge } from "../components/ui/Badge";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -132,7 +131,7 @@ export function RateLimitingPage() {
         <MetricCard
           label="Allowed requests"
           value={formatInteger(metrics?.allowedRequests)}
-          helper="Cumulative limiter approvals"
+          helper="Total since restart"
           icon={ShieldCheck}
           tone="emerald"
           unavailable={!metrics}
@@ -140,7 +139,7 @@ export function RateLimitingPage() {
         <MetricCard
           label="Rate-limited requests"
           value={formatInteger(metrics?.rejectedRequests)}
-          helper="Cumulative HTTP 429 responses"
+          helper="Total since restart"
           icon={ShieldX}
           tone="rose"
           unavailable={!metrics}
@@ -196,10 +195,6 @@ export function RateLimitingPage() {
         </Notice>
       ) : null}
 
-      <RequestTester
-        currentLimit={status?.currentLimit}
-        onRunComplete={() => void metricsQuery.refetch()}
-      />
 
       {view === "STATIC" ? (
         <div className="space-y-4">
@@ -379,7 +374,7 @@ export function RateLimitingPage() {
         <div className="space-y-4">
           <Notice tone="info" title="Adaptive evaluation is disabled">
             The backend is running in static mode. The bounds below are configured
-            values from the status endpoint, but no anomaly assessment or adaptive
+            values from the status endpoint, but no ML check or adaptive
             decision is currently produced.
           </Notice>
           <div className="grid gap-4 sm:grid-cols-3">
@@ -412,7 +407,7 @@ export function RateLimitingPage() {
             <EmptyState
               icon={<Info aria-hidden="true" className="h-5 w-5" />}
               title="Adaptive decisions are not being generated"
-              description="Enable adaptive mode in the backend configuration to produce anomaly assessments and limit decisions. This dashboard cannot change the runtime mode."
+              description="Enable adaptive mode in the backend configuration to produce ML checks and limit decisions. This dashboard cannot change the runtime mode."
             />
           </SectionCard>
         </div>

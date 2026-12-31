@@ -38,7 +38,7 @@ describe("RequestTester", () => {
   it("rejects invalid inputs before sending requests", () => {
     const sendRequest = vi.fn();
     render(
-      <RequestTester currentLimit={5} sendRequest={sendRequest} />,
+      <RequestTester sendRequest={sendRequest} />,
     );
 
     fillForm("invalid client id", "0", "secret-key");
@@ -53,9 +53,9 @@ describe("RequestTester", () => {
 
   it("requires an API key before sending requests", () => {
     const sendRequest = vi.fn();
-    render(<RequestTester currentLimit={5} sendRequest={sendRequest} />);
+    render(<RequestTester sendRequest={sendRequest} />);
 
-    fillForm("smoke", "1");
+    fillForm("externalclienta", "1");
     fireEvent.click(screen.getByRole("button", { name: "Run test" }));
 
     expect(screen.getByText("Check the test inputs")).toBeInTheDocument();
@@ -68,13 +68,15 @@ describe("RequestTester", () => {
   it("clears the entered API key after starting a run and never displays it", async () => {
     const sendRequest = vi.fn().mockResolvedValue(demoResponse());
 
-    render(<RequestTester currentLimit={5} sendRequest={sendRequest} />);
+    render(<RequestTester defaultTargetId={34} defaultClientId="externalclienta" sendRequest={sendRequest} />);
 
+    fireEvent.change(screen.getByLabelText("Target ID"), { target: { value: "34" } });
     fillForm("keyed-client", "1", "secret-key");
     fireEvent.click(screen.getByRole("button", { name: "Run test" }));
 
     await waitFor(() => {
       expect(sendRequest).toHaveBeenCalledWith(
+        34,
         "keyed-client",
         "secret-key",
         expect.any(AbortSignal),
@@ -111,7 +113,7 @@ describe("RequestTester", () => {
         }),
       );
 
-    render(<RequestTester currentLimit={5} sendRequest={sendRequest} />);
+    render(<RequestTester sendRequest={sendRequest} />);
 
     fillForm("phase1-test", "3", "secret-key");
     fireEvent.click(screen.getByRole("button", { name: "Run test" }));
@@ -127,7 +129,8 @@ describe("RequestTester", () => {
     expect(screen.getByTestId("request-tester-failed")).toHaveTextContent("0");
     expect(screen.getByTestId("request-tester-other")).toHaveTextContent("0");
     expect(sendRequest).toHaveBeenCalledTimes(3);
-    expect(sendRequest.mock.calls[0]?.[0]).toBe("phase1-test");
+    expect(sendRequest.mock.calls[0]?.[0]).toBe(2);
+    expect(sendRequest.mock.calls[0]?.[1]).toBe("phase1-test");
 
     const rejectedRow = screen.getByTestId("request-result-3");
     expect(
@@ -152,7 +155,7 @@ describe("RequestTester", () => {
         }),
     );
 
-    render(<RequestTester currentLimit={2} sendRequest={sendRequest} />);
+    render(<RequestTester sendRequest={sendRequest} />);
 
     fillForm("phase1-loading", "1", "secret-key");
     fireEvent.click(screen.getByRole("button", { name: "Run test" }));
@@ -197,32 +200,26 @@ describe("RequestTester", () => {
         }),
       );
 
-    render(<RequestTester currentLimit={5} sendRequest={sendRequest} />);
+    render(<RequestTester sendRequest={sendRequest} />);
 
-    fillForm("smoke", "3", "secret-key");
+    fillForm("externalclienta", "3", "secret-key");
     fireEvent.click(screen.getByRole("button", { name: "Run test" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("request-result-3")).toBeInTheDocument();
     });
     expect(
-      within(screen.getByTestId("request-result-1")).getByText(
-        "401 — Authentication failed",
-      ),
+      within(screen.getByTestId("request-result-1")).getByText(/401.*Authentication failed/),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByTestId("request-result-2")).getByText(
-        "403 — Client or target not permitted",
-      ),
+      within(screen.getByTestId("request-result-2")).getByText(/403.*Request denied/),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByTestId("request-result-3")).getByText(
-        "5xx — Gateway or upstream error",
-      ),
+      within(screen.getByTestId("request-result-3")).getByText(/5xx.*Gateway or upstream error/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/SMOKE_API_KEY/)).toBeInTheDocument();
+    expect(screen.getByText(/client ID or API key was rejected/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/not authorized for this gateway target/i),
+      screen.getByText(/upstream target or a gateway policy rejected/i),
     ).toBeInTheDocument();
     expect(screen.getByTestId("request-tester-other")).toHaveTextContent("3");
     expect(screen.queryByText("secret-key")).not.toBeInTheDocument();
@@ -231,9 +228,9 @@ describe("RequestTester", () => {
   it("reports a network failure without fabricating an HTTP response", async () => {
     const sendRequest = vi
       .fn()
-      .mockRejectedValue(new ApiError("Network request failed.", "/api/demo"));
+      .mockRejectedValue(new ApiError("Network request failed.", "/gateway/1/"));
 
-    render(<RequestTester currentLimit={2} sendRequest={sendRequest} />);
+    render(<RequestTester sendRequest={sendRequest} />);
 
     fillForm("phase1-offline", "1", "secret-key");
     fireEvent.click(screen.getByRole("button", { name: "Run test" }));

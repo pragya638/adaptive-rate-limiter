@@ -9,23 +9,33 @@ Feature definitions (all computed over one observation interval):
 ``request_rate``
     ``request_count / interval_seconds`` - requests per second. Must be >= 0.
 ``error_rate``
-    ``error_count / request_count`` - proportion of failed requests in [0, 1].
-    When ``request_count`` is 0 the rate is defined as 0.0.
+    ``error_count / (request_count - rejection_count)`` - proportion of failed
+    forwarded requests (excluding HTTP 429 rate-limit rejections) in [0, 1].
+    When there are no forwarded requests the rate is defined as 0.0.
 ``burst_ratio``
     ``current_rate / baseline_rate`` - how much the current short-window rate
-    exceeds the baseline. When the baseline is <= 0 the ratio is undefined; it
-    is clamped to ``ZERO_BASELINE_BURST_RATIO`` if there is current traffic, or
-    0.0 when there is no traffic at all.
+    exceeds the EWMA baseline. The baseline is updated sequentially over the
+    traffic stream with ``alpha = 0.3``, exactly as the Java gateway does. When
+    the baseline is <= 0 the ratio is undefined; it is clamped to
+    ``ZERO_BASELINE_BURST_RATIO`` if there is current traffic, or 0.0 when there
+    is no traffic at all.
 ``request_count``
-    Raw number of requests observed during the interval. Must be >= 0.
+    Raw number of requests observed during the interval (including 429s).
+    Must be >= 0.
+``rejection_rate``
+    ``rejection_count / request_count`` - proportion of requests rejected by
+    the rate limiter (HTTP 429) in [0, 1]. Zero when there are no requests.
+    Kept separate from ``error_rate`` so floods show high rejections without
+    conflating them with upstream/client errors.
 
-The synthetic training data derives every feature from one observation window
-of ``DEFAULT_OBSERVATION_INTERVAL_SECONDS`` seconds. That default matches the
-Spring Boot ``monitoring.observation-interval`` (30s) so training and inference
-use the same time-window definition. Deployments that change the Java window
-must set ``ML_OBSERVATION_INTERVAL_SECONDS`` to the same value; otherwise the
-same request count would map to a different request rate in training and
-serving. :func:`derive_features` is the single-shot reference implementation of
+The synthetic training data derives every feature from the same sequential
+observation-window stream as live inference: steady normal rates of
+``0.2-1.5 req/s`` (matching a 60 req/min deployed limit), idle windows, and
+legitimate 3-5x low-error bursts, all scored against an EWMA baseline built
+from the preceding windows. ``DEFAULT_OBSERVATION_INTERVAL_SECONDS`` matches
+the Spring Boot ``monitoring.observation-interval`` (30s); deployments that
+change the Java window must set ``ML_OBSERVATION_INTERVAL_SECONDS`` to the same
+value. :func:`derive_features` is the single-shot reference implementation of
 this contract, and the Java ``MetricsToFeaturesMapper`` mirrors it.
 """
 
@@ -47,6 +57,7 @@ FEATURE_NAMES: tuple[str, ...] = (
     "error_rate",
     "burst_ratio",
     "request_count",
+    "rejection_rate",
 )
 
 # Value used for ``burst_ratio`` when the baseline is zero but traffic exists.
@@ -57,24 +68,27 @@ ZERO_BASELINE_BURST_RATIO = 10.0
 # Smallest baseline considered "non-zero" to avoid division blow-ups.
 _BASELINE_EPSILON = 1e-9
 
+# EWMA smoothing factor used by both the Java gateway and the synthetic
+# training stream. Training and inference must use the same baseline formula.
+EWMA_ALPHA = 0.3
+
 # Default observation window used to synthesise training data. This MUST match
 # the inference window (Spring Boot ``monitoring.observation-interval``, 30s by
 # default) so request_count and request_rate keep the same meaning in both
 # paths. Override it with an explicit argument / ``ML_OBSERVATION_INTERVAL_SECONDS``.
 DEFAULT_OBSERVATION_INTERVAL_SECONDS = 30.0
 
-# Centre of the synthetic *normal* traffic distribution (documented in README).
-_NORMAL_RATE_MEAN = 20.0
-_NORMAL_RATE_SIGMA = 0.4
+# Documented synthetic *normal* operating distribution (see README.md):
+# steady 0.2-1.5 req/s + idle windows + legitimate 3-5x low-error bursts.
+_NORMAL_RATE_MIN = 0.2
+_NORMAL_RATE_MAX = 1.5
+_NORMAL_BURST_MULTIPLIER = (3.0, 5.0)
+_NORMAL_BURST_MAX_RATE = 7.5
+_NORMAL_IDLE_FRACTION = 0.15
+_NORMAL_BURST_FRACTION = 0.18
 _NORMAL_ERROR_BETA = (2.0, 50.0)
-# A meaningful share of normal windows are idle or low-traffic. Without these,
-# the model treats quiet periods as anomalous and the adaptive limiter can
-# ratchet itself down with no real incident.
-_NORMAL_IDLE_FRACTION = 0.25
-# Fraction of the quiet windows that are fully idle (zero requests). This
-# guarantees the model sees the documented zero-count feature semantics.
-_NORMAL_FULL_IDLE_SHARE = 0.4
-_NORMAL_LOW_RATE_MAX = 5.0
+_NORMAL_REJECTION_BETA = (1.0, 80.0)
+_NORMAL_BURST_REJECTION_BETA = (1.0, 60.0)
 
 
 class ModelNotFittedError(RuntimeError):
@@ -102,21 +116,35 @@ def compute_request_rate(request_count: float, interval_seconds: float) -> float
     return count / float(interval_seconds)
 
 
-def compute_error_rate(error_count: float, request_count: float) -> float:
-    """Return the error proportion in [0, 1].
+def compute_error_rate(error_count: float, forwarded_request_count: float) -> float:
+    """Return the forwarded-request error proportion in [0, 1].
 
-    A window with zero requests is defined to have an error rate of 0.0.
-    Raises :class:`ValueError` for negative counts or ``error_count > request_count``.
+    ``forwarded_request_count`` excludes HTTP 429 rate-limit rejections, so
+    ``error_rate`` and ``rejection_rate`` remain distinct features. A window
+    with no forwarded requests has an error rate of 0.0.
     """
     errors = _require_non_negative(error_count, "error_count")
-    total = _require_non_negative(request_count, "request_count")
+    total = _require_non_negative(forwarded_request_count, "forwarded_request_count")
     if total == 0.0:
         return 0.0
     if errors > total:
         raise ValueError(
-            f"error_count ({errors}) must not exceed request_count ({total})"
+            f"error_count ({errors}) must not exceed forwarded_request_count ({total})"
         )
     return errors / total
+
+
+def compute_rejection_rate(rejection_count: float, request_count: float) -> float:
+    """Return the HTTP 429 proportion of all requests in the window, in [0, 1]."""
+    rejections = _require_non_negative(rejection_count, "rejection_count")
+    total = _require_non_negative(request_count, "request_count")
+    if total == 0.0:
+        return 0.0
+    if rejections > total:
+        raise ValueError(
+            f"rejection_count ({rejections}) must not exceed request_count ({total})"
+        )
+    return rejections / total
 
 
 def compute_burst_ratio(current_rate: float, baseline_rate: float) -> float:
@@ -138,26 +166,36 @@ def derive_features(
     request_count: float,
     error_count: float,
     baseline_rate: float,
+    rejection_count: float = 0,
     interval_seconds: float = DEFAULT_OBSERVATION_INTERVAL_SECONDS,
 ) -> TrafficFeatures:
-    """Build the four model features from one observation window.
+    """Build the five model features from one observation window.
 
     This is the reference implementation of the training/inference contract:
-    ``request_rate`` and ``error_rate`` are derived from the *same*
-    ``request_count`` and ``interval_seconds`` that produced ``request_count``,
-    and ``burst_ratio`` compares that same rate with ``baseline_rate``.
+    ``request_rate`` and ``rejection_rate`` are derived from the *same*
+    ``request_count`` and ``interval_seconds``; ``error_rate`` is derived from
+    forwarded requests (``request_count - rejection_count``); ``burst_ratio``
+    compares that same rate with the sequential EWMA ``baseline_rate``.
     """
     count = _require_non_negative(request_count, "request_count")
     if not float(count).is_integer():
         raise ValueError(f"request_count must be an integer, got {request_count!r}")
+    rejections = _require_non_negative(rejection_count, "rejection_count")
+    if not float(rejections).is_integer():
+        raise ValueError(f"rejection_count must be an integer, got {rejection_count!r}")
+    if rejections > count:
+        raise ValueError(f"rejection_count ({rejections}) must not exceed request_count ({count})")
+    forwarded = count - rejections
     request_rate = compute_request_rate(count, interval_seconds)
-    error_rate = compute_error_rate(error_count, count)
+    error_rate = compute_error_rate(error_count, forwarded)
+    rejection_rate = compute_rejection_rate(rejections, count)
     burst_ratio = compute_burst_ratio(request_rate, baseline_rate)
     return TrafficFeatures(
         request_rate=request_rate,
         error_rate=error_rate,
         burst_ratio=burst_ratio,
         request_count=int(count),
+        rejection_rate=rejection_rate,
     )
 
 
@@ -250,55 +288,47 @@ class AnomalyDetector:
 
         rng = np.random.default_rng(self._random_state)
         interval = self._observation_interval_seconds
+        rows = np.empty((count, len(FEATURE_NAMES)), dtype=float)
+        ewma = float(rng.uniform(_NORMAL_RATE_MIN, _NORMAL_RATE_MAX))
 
-        # Target request rate: mostly log-normal around 20 req/s, plus a
-        # documented share of idle/low-traffic windows that are also normal.
-        busy_rate = rng.lognormal(
-            mean=np.log(_NORMAL_RATE_MEAN), sigma=_NORMAL_RATE_SIGMA, size=count
-        )
-        low_rate = rng.uniform(0.0, _NORMAL_LOW_RATE_MAX, size=count)
-        quiet_mask = rng.random(count) < _NORMAL_IDLE_FRACTION
-        # Some quiet windows are fully idle so the zero-count rules (zero error
-        # rate, zero burst ratio) are represented in normal training data.
-        fully_idle_mask = quiet_mask & (rng.random(count) < _NORMAL_FULL_IDLE_SHARE)
-        target_rate = np.where(quiet_mask, low_rate, busy_rate)
-        target_rate = np.where(fully_idle_mask, 0.0, target_rate)
+        for i in range(count):
+            regime = rng.random()
+            if regime < _NORMAL_IDLE_FRACTION:
+                target_rate = 0.0
+                rejection_beta = _NORMAL_REJECTION_BETA
+            elif regime < _NORMAL_IDLE_FRACTION + _NORMAL_BURST_FRACTION:
+                baseline = max(ewma, _NORMAL_RATE_MIN)
+                target_rate = min(
+                    baseline * rng.uniform(*_NORMAL_BURST_MULTIPLIER),
+                    _NORMAL_BURST_MAX_RATE,
+                )
+                rejection_beta = _NORMAL_BURST_REJECTION_BETA
+            else:
+                target_rate = rng.uniform(_NORMAL_RATE_MIN, _NORMAL_RATE_MAX)
+                rejection_beta = _NORMAL_REJECTION_BETA
 
-        # request_count is the primary observation for the configured window.
-        # Every other feature is derived from the same interval so training
-        # follows the same contract as inference (see :func:`derive_features`).
-        request_count = rng.poisson(lam=np.maximum(target_rate * interval, 0.0))
-        request_rate = request_count / interval
+            request_count = int(rng.poisson(lam=max(target_rate * interval, 0.0)))
+            request_rate = request_count / interval
+            burst_ratio = compute_burst_ratio(request_rate, ewma)
 
-        # error_rate: error_count / request_count over the same interval. A
-        # window with zero requests has an error rate of 0.0.
-        error_probability = rng.beta(
-            _NORMAL_ERROR_BETA[0], _NORMAL_ERROR_BETA[1], size=count
-        )
-        error_count = rng.binomial(request_count, error_probability)
-        error_rate = np.divide(
-            error_count,
-            request_count,
-            out=np.zeros(count, dtype=float),
-            where=request_count > 0,
-        )
+            rejection_probability = float(rng.beta(*rejection_beta)) if request_count else 0.0
+            rejection_count = int(rng.binomial(request_count, rejection_probability))
+            rejection_rate = compute_rejection_rate(rejection_count, request_count)
+            forwarded_count = request_count - rejection_count
+            error_probability = float(rng.beta(*_NORMAL_ERROR_BETA)) if forwarded_count else 0.0
+            error_count = int(rng.binomial(forwarded_count, error_probability))
+            error_rate = compute_error_rate(error_count, forwarded_count)
 
-        # burst_ratio: current request rate / baseline rate. Both rates use the
-        # same per-second units as inference. Zero traffic has no baseline to
-        # compare against and is defined as 0.0.
-        baseline_rate = rng.lognormal(
-            mean=np.log(_NORMAL_RATE_MEAN), sigma=_NORMAL_RATE_SIGMA, size=count
-        )
-        burst_ratio = np.where(
-            request_rate <= _BASELINE_EPSILON,
-            0.0,
-            request_rate / baseline_rate,
-        )
+            rows[i] = (
+                request_rate,
+                error_rate,
+                burst_ratio,
+                float(request_count),
+                rejection_rate,
+            )
+            ewma = EWMA_ALPHA * request_rate + (1.0 - EWMA_ALPHA) * ewma
 
-        matrix = np.column_stack(
-            [request_rate, error_rate, burst_ratio, request_count.astype(float)]
-        )
-        return np.clip(matrix, 0.0, None)
+        return np.clip(rows, 0.0, None)
 
     def fit(self, samples: np.ndarray | Sequence[Sequence[float]] | None = None) -> "AnomalyDetector":
         """Fit the model.

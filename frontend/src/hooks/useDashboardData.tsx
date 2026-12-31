@@ -10,7 +10,9 @@ import { api } from "../api/client";
 import type {
   AdaptiveStatus,
   DashboardHistory,
+  DemoSceneStatus,
   GatewayAdaptiveStatus,
+  GatewayDecisionLogEntry,
   HealthStatus,
   SystemStatus,
   TrafficMetrics,
@@ -26,7 +28,9 @@ import {
 export const POLLING = {
   metricsMs: 5_000,
   statusMs: 5_000,
-  gatewayAdaptiveMs: 10_000,
+  gatewayAdaptiveMs: 3_000,
+  decisionLogMs: 3_000,
+  demoSceneMs: 3_000,
   systemStatusMs: 10_000,
   historyMs: 10_000,
   healthMs: 10_000,
@@ -37,6 +41,8 @@ export interface DashboardData {
   metricsQuery: UseQueryResult<TrafficMetrics, Error>;
   statusQuery: UseQueryResult<AdaptiveStatus, Error>;
   gatewayAdaptiveQuery: UseQueryResult<GatewayAdaptiveStatus, Error>;
+  decisionLogQuery: UseQueryResult<GatewayDecisionLogEntry[], Error>;
+  demoSceneQuery: UseQueryResult<DemoSceneStatus, Error>;
   systemStatusQuery: UseQueryResult<SystemStatus, Error>;
   historyQuery: UseQueryResult<DashboardHistory, Error>;
   healthQuery: UseQueryResult<HealthStatus, Error>;
@@ -80,6 +86,26 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
     retry: 1,
   });
 
+  const decisionLogQuery = useQuery({
+    queryKey: ["gateway-decision-log"],
+    queryFn: ({ signal }) => api.gatewayDecisions(undefined, 50, signal),
+    refetchInterval: POLLING.decisionLogMs,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    staleTime: POLLING.decisionLogMs - 1_000,
+    retry: 1,
+  });
+
+  const demoSceneQuery = useQuery({
+    queryKey: ["gateway-demo-scene"],
+    queryFn: ({ signal }) => api.demoSceneStatus(signal),
+    refetchInterval: POLLING.demoSceneMs,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    staleTime: POLLING.demoSceneMs - 1_000,
+    retry: 1,
+  });
+
   const systemStatusQuery = useQuery({
     queryKey: ["system-status"],
     queryFn: ({ signal }) => api.systemStatus(signal),
@@ -120,6 +146,8 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
       metricsQuery,
       statusQuery,
       gatewayAdaptiveQuery,
+      decisionLogQuery,
+      demoSceneQuery,
       systemStatusQuery,
       historyQuery,
       healthQuery,
@@ -133,6 +161,8 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
       metricsQuery,
       statusQuery,
       gatewayAdaptiveQuery,
+      decisionLogQuery,
+      demoSceneQuery,
       systemStatusQuery,
       historyQuery,
       healthQuery,

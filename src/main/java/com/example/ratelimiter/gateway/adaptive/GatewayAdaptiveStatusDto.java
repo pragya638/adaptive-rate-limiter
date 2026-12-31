@@ -40,9 +40,11 @@ public record GatewayAdaptiveStatusDto(
             Instant lastDecisionAt,
             long lastWindowRequests,
             double windowErrorRate,
+            double windowRejectionRate,
             boolean anomaly,
             Double anomalyScore,
             String anomalyPrediction,
-            Instant lastAnomalyAt) {
+            Instant lastAnomalyAt,
+            String targetName) {
     }
 }

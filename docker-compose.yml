@@ -28,6 +28,25 @@ services:
     networks:
       - arl-private
 
+  postgres:
+    image: postgres:16-alpine
+    container_name: arl-postgres
+    environment:
+      POSTGRES_DB: ratelimiter
+      POSTGRES_USER: ${DB_USERNAME:-ratelimiter}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env (see .env.example)}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - arl-private
+
   ml:
     build:
       context: ./ml-service
@@ -90,9 +109,10 @@ services:
       GATEWAY_ADAPTIVE_ENABLED: ${GATEWAY_ADAPTIVE_ENABLED:-false}
       RATE_LIMIT_CLIENT_IDENTITY_API_KEYS_SMOKE: ${SMOKE_API_KEY:-}
       RATE_LIMIT_CLIENT_IDENTITY_API_KEYS_SHAREDSMOKE: ${SHARED_SMOKE_API_KEY:-}
-      DB_URL: "${DB_URL:-jdbc:h2:file:/app/data/ratelimiter;DB_CLOSE_ON_EXIT=FALSE}"
-      DB_USERNAME: ${DB_USERNAME:-sa}
-      DB_PASSWORD: ${DB_PASSWORD:-}
+      DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/ratelimiter}
+      DB_DRIVER: ${DB_DRIVER:-org.postgresql.Driver}
+      DB_USERNAME: ${DB_USERNAME:-ratelimiter}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env (see .env.example)}
       JPA_DDL_AUTO: ${JPA_DDL_AUTO:-update}
       APP_SECRETS_KEY: ${APP_SECRETS_KEY:?APP_SECRETS_KEY must be set in .env (see .env.example)}
       OUTBOUND_CONNECT_TIMEOUT: ${OUTBOUND_CONNECT_TIMEOUT:-5s}
@@ -111,6 +131,8 @@ services:
       - backend-data:/app/data
     depends_on:
       redis:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
       ml:
         condition: service_healthy
@@ -136,6 +158,8 @@ services:
       <<: *backend-env
     depends_on:
       redis:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
       ml:
         condition: service_healthy
@@ -178,6 +202,7 @@ services:
 volumes:
   redis-data:
   backend-data:
+  postgres-data:
 
 networks:
   arl-private:

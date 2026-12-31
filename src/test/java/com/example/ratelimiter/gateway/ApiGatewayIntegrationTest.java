@@ -96,6 +96,14 @@ class ApiGatewayIntegrationTest {
             exchange.getResponseHeaders().add("Retry-After", "7");
             write(exchange, 429, "application/json", "{\"error\":\"slow down\"}".getBytes(StandardCharsets.UTF_8));
         });
+        server.createContext("/upstream-rate-limit-headers", exchange -> {
+            UPSTREAM_HITS.incrementAndGet();
+            exchange.getResponseHeaders().add("X-RateLimit-Limit", "3600000");
+            exchange.getResponseHeaders().add("X-RateLimit-Remaining", "3599999");
+            exchange.getResponseHeaders().add("X-RateLimit-Reset", "1790812826");
+            exchange.getResponseHeaders().add("Retry-After", "7");
+            write(exchange, 200, "application/json", "{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
+        });
         server.createContext("/slow", exchange -> {
             UPSTREAM_HITS.incrementAndGet();
             try {
@@ -280,7 +288,7 @@ class ApiGatewayIntegrationTest {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string(ApiGatewayFilter.HEADER_UPSTREAM_STATUS, "429"))
                 .andExpect(header().string(ApiGatewayFilter.HEADER_GATEWAY_ERROR, "upstream-rate-limited"))
-                .andExpect(header().string("Retry-After", "7"));
+                .andExpect(header().doesNotExist("Retry-After"));
 
         ApiTargetDto failing = createTarget("Upstream 500", "GET", "/error", Map.of(),
                 Map.of(), "FIXED_WINDOW", 10, 60, 10);
@@ -289,6 +297,24 @@ class ApiGatewayIntegrationTest {
                         .header("X-API-Key", "gateway-secret"))
                 .andExpect(status().isInternalServerError())
                 .andExpect(header().string(ApiGatewayFilter.HEADER_UPSTREAM_STATUS, "500"));
+    }
+
+    @Test
+    @DisplayName("Drops upstream rate-limit headers so gateway headers stay single-valued")
+    void dropsUpstreamRateLimitHeaders() throws Exception {
+        ApiTargetDto target = createTarget("Upstream Rate Limit Headers", "GET",
+                "/upstream-rate-limit-headers", Map.of(), Map.of(), "FIXED_WINDOW", 10, 60, 10);
+
+        mockMvc.perform(get("/gateway/{id}", target.id())
+                        .header("X-Client-Id", "gateway-client")
+                        .header("X-API-Key", "gateway-secret"))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Retry-After"))
+                .andExpect(result -> {
+                    assertThat(result.getResponse().getHeaders("X-RateLimit-Limit")).containsExactly("10");
+                    assertThat(result.getResponse().getHeaders("X-RateLimit-Remaining")).containsExactly("9");
+                    assertThat(result.getResponse().getHeaders("X-RateLimit-Reset")).hasSize(1);
+                });
     }
 
     @Test

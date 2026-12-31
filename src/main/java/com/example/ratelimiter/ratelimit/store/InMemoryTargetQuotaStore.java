@@ -21,7 +21,7 @@ public class InMemoryTargetQuotaStore implements TargetQuotaStore {
     @Override
     public RateLimitDecision tryAcquire(long targetId, String clientKey, TargetLimitConfig config,
             int effectiveLimit) {
-        int effective = Math.max(1, Math.min(config.maxRequests(), effectiveLimit));
+        int effective = Math.max(1, effectiveLimit);
         String key = stateKey(targetId, clientKey, config);
         LimitState state = states.computeIfAbsent(key, ignored -> createState(config));
         synchronized (state) {
@@ -112,22 +112,26 @@ public class InMemoryTargetQuotaStore implements TargetQuotaStore {
 
     private static final class TokenBucketState implements LimitState {
 
-        private final double configuredCapacity;
         private final long windowMillis;
         private double tokens;
+        private double lastCapacity;
         private long lastRefillMillis;
 
         private TokenBucketState(TargetLimitConfig config, long now) {
-            this.configuredCapacity = config.burstCapacity();
             this.windowMillis = config.windowMillis();
-            this.tokens = configuredCapacity;
+            this.lastCapacity = Math.max(1.0, config.maxRequests());
+            this.tokens = lastCapacity;
             this.lastRefillMillis = now;
         }
 
         @Override
         public RateLimitDecision tryAcquire(long now, int maxRequests) {
-            double capacity = Math.max(1.0, Math.min(configuredCapacity, maxRequests));
+            double capacity = Math.max(1.0, maxRequests);
             double refillPerMilli = (double) maxRequests / windowMillis;
+            if (capacity > lastCapacity) {
+                tokens += capacity - lastCapacity;
+            }
+            lastCapacity = capacity;
             if (now > lastRefillMillis) {
                 tokens = Math.min(capacity, tokens + (now - lastRefillMillis) * refillPerMilli);
                 lastRefillMillis = now;

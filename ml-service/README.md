@@ -13,7 +13,7 @@ service: it does **not** import Spring Boot, Redis, or any database.
 
 ## 1. Purpose
 
-Given four numeric features describing one observation window of API traffic, the
+Given five numeric features describing one observation window of API traffic, the
 service answers: *"Does this window look anomalous?"* It returns a boolean flag, a
 human-readable label, and an unbounded anomaly score.
 
@@ -48,19 +48,21 @@ so it can be reused or replaced without touching the routes.
 
 ### 2.1 Feature definitions
 
-Every observation covers one window and has four features (fixed order):
+Every observation covers one window and has five features (fixed order):
 
 | Feature | Calculation | Rules |
 |---|---|---|
 | `request_rate` | `request_count / interval_seconds` | `>= 0`; interval must be `> 0` |
-| `error_rate` | `error_count / request_count` | `0..1`; a window with 0 requests has `error_rate = 0.0` |
-| `burst_ratio` | `current_rate / baseline_rate` | `>= 0`; see zero-baseline handling below |
-| `request_count` | raw count in the window | integer, `>= 0` |
+| `error_rate` | `error_count / (request_count - rejection_count)` | `0..1`; forwarded requests only (excludes HTTP 429); `0.0` if none forwarded |
+| `burst_ratio` | `current_rate / ewma_baseline_rate` | `>= 0`; sequential EWMA (`alpha = 0.3`) of the same traffic stream; see zero-baseline handling below |
+| `request_count` | raw count in the window (including 429s) | integer, `>= 0` |
+| `rejection_rate` | `rejection_count / request_count` | `0..1`; HTTP 429 rate-limit rejections; `0.0` when there are no requests |
 
-Zero-baseline handling: if `baseline_rate <= 0`, the ratio is undefined. The helper
-`compute_burst_ratio` returns `0.0` when there is also no current traffic, and
-clamps to the documented constant `ZERO_BASELINE_BURST_RATIO` (= 10.0) when traffic
-exists without a baseline. This keeps values finite and model-safe.
+`error_rate` and `rejection_rate` are deliberately separate: rate-limit rejections
+are not upstream/client errors. Zero-baseline handling: if `baseline_rate <= 0`,
+the ratio is undefined. The helper `compute_burst_ratio` returns `0.0` when there
+is also no current traffic, and clamps to the documented constant
+`ZERO_BASELINE_BURST_RATIO` (= 10.0) when traffic exists without a baseline.
 
 ## 3. Prerequisites and virtual environment setup
 
@@ -196,39 +198,40 @@ curl -s -X POST http://127.0.0.1:8000/detect \
 
 ## 8. Example request and response JSON
 
-Request (`POST /detect`):
+Request (`POST /detect`) — normal steady traffic at the deployed `60 req/min` limit:
 
 ```json
 {
-  "request_rate": 20.0,
+  "request_rate": 1.0,
   "error_rate": 0.02,
   "burst_ratio": 1.0,
-  "request_count": 600
+  "request_count": 30,
+  "rejection_rate": 0.0
 }
 ```
 
-Response (default 30-second interval, verified):
+Response (default 30-second interval, produced by the deterministic fitted model):
 
 ```json
 {
   "is_anomaly": false,
   "prediction": "normal",
-  "anomaly_score": 0.4040823433996796,
+  "anomaly_score": 0.3847762167577782,
   "model": "IsolationForest"
 }
 ```
 
-An unusual window and its response:
+An unusual flood window and its response:
 
 ```json
-{ "request_rate": 800.0, "error_rate": 0.95, "burst_ratio": 10.0, "request_count": 24000 }
+{ "request_rate": 40.0, "error_rate": 0.60, "burst_ratio": 40.0, "request_count": 1200, "rejection_rate": 0.75 }
 ```
 
 ```json
 {
   "is_anomaly": true,
   "prediction": "anomaly",
-  "anomaly_score": 0.8160218171442218,
+  "anomaly_score": 0.8041809661384394,
   "model": "IsolationForest"
 }
 ```
@@ -247,7 +250,7 @@ An unusual window and its response:
   "contamination": 0.05,
   "n_estimators": 200,
   "random_state": 42,
-  "feature_names": ["request_rate", "error_rate", "burst_ratio", "request_count"],
+   "feature_names": ["request_rate", "error_rate", "burst_ratio", "request_count", "rejection_rate"],
   "observation_interval_seconds": 30.0,
   "is_fitted": true,
   "training_samples": 2000
@@ -290,20 +293,31 @@ derived from the configured `contamination` (the expected fraction of anomalies)
 
 No labelled real dataset was available, so `detector.py` generates a
 **deterministic synthetic** "normal traffic" dataset using
-`numpy.random.default_rng(random_state)`:
+`numpy.random.default_rng(random_state)`.
 
-- `request_rate` ~ log-normal around 20 req/s (`sigma = 0.4`) — always positive,
-  plus a documented fraction of idle/low-traffic windows
-- `error_rate` ~ `Beta(2, 50)` (low, within `[0, 1]`)
-- `burst_ratio` → `request_rate / baseline_rate`, where `baseline_rate` is an
-  independent log-normal around 20 req/s (`sigma = 0.4`); windows with zero
-  traffic get `0.0`
-- `request_count` → Poisson samples consistent with the rate over the configured
-  observation window (default 30 seconds, override with
-  `ML_OBSERVATION_INTERVAL_SECONDS`)
+The stream is generated **sequentially** so the `burst_ratio` baseline matches
+live inference: `ewma = 0.3 * current_rate + 0.7 * previous_ewma` (the same
+`alpha = 0.3` EWMA used by the Java gateway), with `burst_ratio` computed from
+the EWMA *before* each window's update. Each window's remaining features are
+derived from the same `request_count` as inference.
 
-All columns are clipped at `0`. Because the seed is fixed, the same seed and
-interval always produce identical data and identical model scores.
+Documented normal operating distribution (aligned with a `60 req/min = 1 req/s`
+deployed limit):
+
+- Steady traffic: `0.2-1.5 req/s` uniform, ~67% of windows
+- Idle windows: `0 req/s`, ~15% of windows (so EWMA decay and recovery after
+  quiet periods are represented in normal training data)
+- Legitimate bursts: `3-5x` the current EWMA baseline up to `7.5 req/s`, ~18%
+  of windows, with low error and low rejection rates
+- `request_count` ~ Poisson(`target_rate * observation_interval`), with default
+  30s window (`ML_OBSERVATION_INTERVAL_SECONDS`)
+- `rejection_rate` ~ `Beta(1, 80)` (or `Beta(1, 60)` during bursts)
+  of `request_count`; `rejection_count` drawn by binomial sampling
+- `error_rate` ~ `Beta(2, 50)` of forwarded requests
+  (`request_count - rejection_count`), drawn by binomial sampling
+
+All columns are clipped at `0` and proportions at `[0, 1]`. Because the seed is
+fixed, the same seed and interval always produce identical data and scores.
 
 ## 11. Limitations and risks of synthetic data
 
@@ -315,30 +329,30 @@ interval always produce identical data and identical model scores.
 - **No accuracy claims are made.** There is no labelled real dataset, so no
   precision/recall/F1 can be honestly reported. The tests verify behaviour
   (structure, direction, validation, reproducible scores), not real-world accuracy.
-- Isolation Forest is unsupervised: `contamination` is a *prior*, not a measured
-  truth. Adjust `ML_CONTAMINATION` per deployment.
+- Isolation Forest is unsupervised: `contamination = 0.05` is an **assumption**
+  (a prior passed to scikit-learn to derive the decision offset), **not a
+  measured truth** about how often real anomalies occur. There is no labelled
+  real dataset to validate that rate; adjust `ML_CONTAMINATION` per deployment.
 - No feature scaling is applied (tree-based models do not require it), but feature
-  ranges must remain stable between training and serving.
-- **Known limitation — low absolute rates and `burst_ratio`.** Training draws the
-  `burst_ratio` baseline independently from a ~20 req/s log-normal (p95 of normal
-  `burst_ratio` ≈ 2.19; only ~1.5% > 3), while the Java backend computes the
-  inference baseline as an EWMA of the *same* traffic stream. After a quiet
-  period that EWMA decays toward ~0.02–0.05 req/s, so 2–4 requests in a 30s
-  window can produce `burst_ratio` ≈ 1.8–3.6 and a false anomaly verdict
-  (score ≈ 0.58–0.65 > threshold ≈ 0.575) even though absolute traffic is minimal.
-  The frozen model and `evaluation/profile-freeze.json` are intentionally left
-  unchanged; `tests/test_low_rate_behavior.py` reproduces this behaviour for
-  normal, low-rate, burst, error-heavy, and recovery traffic. A future fix would
-  need a jointly documented train/serve baseline definition (e.g. sequential EWMA
-  in both paths or an absolute-rate guard), which changes the published feature
-  contract and is out of scope here.
+  ranges must remain stable between training and serving. Training and serving
+  now share the same sequential EWMA baseline definition (`alpha = 0.3`) and
+  the same five-feature contract.
+- Flood traffic is separated by high `request_rate`, high `error_rate`, and high
+  `rejection_rate`. A legitimate burst with low errors and low rejections is
+  trained as normal; the gateway EWMA controller and idle guard still bound
+  limit growth independently of the ML binary verdict.
+- Isolated `error_rate` elevation at otherwise normal low request rate is not
+  reliably flagged by Isolation Forest: with low-variance normal error rates,
+  trees rarely split on that column alone. High `rejection_rate` (HTTP 429s)
+  and flood rate are flagged, and real incidents typically elevate several
+  features at once.
 
 ## 12. Integration with the Spring Boot backend
 
 This service is intentionally decoupled, but Phase 5 wires it into the adaptive
 loop:
 
-1. Spring Boot computes the four features for each completed monitoring window
+1. Spring Boot computes the five features for each completed monitoring window
    and `POST`s them to `/detect`.
 2. Spring Boot reads `is_anomaly` / `anomaly_score` and combines them with the
    EWMA traffic trend to make a bounded adaptive rate-limit decision.

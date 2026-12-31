@@ -44,7 +44,8 @@ public class DashboardHistoryService {
                 window.getClientErrorRate(),
                 window.getCurrentRequestRate(),
                 window.getEwmaRequestRate(),
-                window.getErrorRate()));
+                window.getErrorRate(),
+                window.getWindowRejectedRate()));
     }
 
     public void recordEvaluation(TrafficMetricsDto window, AnomalyAssessment anomaly,
@@ -70,7 +71,10 @@ public class DashboardHistoryService {
                         decision.getProposedLimit(),
                         appliedLimit,
                         decision.getReasonCode(),
-                        decision.getExplanation()),
+                        decision.getExplanation(),
+                        anomaly.getAnomalyScore(),
+                        window.getCurrentRequestRate(),
+                        window.getEwmaRequestRate()),
                 new LimitRecord(
                         window.getWindowSequence(),
                         evaluatedAt,

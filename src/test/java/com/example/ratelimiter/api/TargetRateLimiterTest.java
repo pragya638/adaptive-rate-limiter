@@ -101,7 +101,7 @@ class TargetRateLimiterTest {
     }
 
     @Test
-    void effectiveLimitCannotExceedTheConfiguredTargetMaximum() {
+    void effectiveLimitCanExceedTheConfiguredTargetMaximum() {
         MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
         TargetRateLimiter limiter = new TargetRateLimiter(clock);
         TargetLimitConfig config = new TargetLimitConfig(
@@ -109,9 +109,9 @@ class TargetRateLimiterTest {
 
         RateLimitDecision decision = limiter.tryAcquire(TARGET_ID, "client", config, 100);
 
-        assertThat(decision.limit()).isEqualTo(2);
+        assertThat(decision.limit()).isEqualTo(100);
         assertThat(decision.allowed()).isTrue();
-        assertThat(decision.remaining()).isEqualTo(1);
+        assertThat(decision.remaining()).isEqualTo(99);
     }
 
     @Test

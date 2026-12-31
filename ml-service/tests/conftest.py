@@ -16,22 +16,24 @@ def fitted_detector() -> AnomalyDetector:
     return detector.fit()
 
 
-# A clearly typical window: close to the centre of the synthetic normal data.
-# The default observation interval is 30 seconds, so 600 requests == 20 req/s.
+# A clearly typical window: close to the centre of the documented normal data.
+# The default observation interval is 30 seconds, so 30 requests == 1 req/s.
 NORMAL_SAMPLE = {
-    "request_rate": 20.0,
+    "request_rate": 1.0,
     "error_rate": 0.02,
     "burst_ratio": 1.0,
-    "request_count": 600,
+    "request_count": 30,
+    "rejection_rate": 0.0,
 }
 
-# A deliberately extreme window: very high rate, almost all errors, huge burst.
-# 24,000 requests over 30 seconds == 800 req/s.
+# A deliberately extreme flood window: high rate, high error and high rejection.
+# 1,200 requests over 30 seconds == 40 req/s, 900 of them HTTP 429.
 UNUSUAL_SAMPLE = {
-    "request_rate": 800.0,
-    "error_rate": 0.95,
-    "burst_ratio": 10.0,
-    "request_count": 24000,
+    "request_rate": 40.0,
+    "error_rate": 0.60,
+    "burst_ratio": 40.0,
+    "request_count": 1200,
+    "rejection_rate": 0.75,
 }
 
 # Shared cross-language contract fixture. The Java
@@ -40,9 +42,11 @@ UNUSUAL_SAMPLE = {
 SHARED_WINDOW_CONTRACT = {
     "request_count": 25,
     "error_count": 5,
+    "rejection_count": 0,
     "baseline_rate": 10.0,
     "interval_seconds": 50.0,
     "expected_request_rate": 0.5,
     "expected_error_rate": 0.2,
     "expected_burst_ratio": 0.05,
+    "expected_rejection_rate": 0.0,
 }

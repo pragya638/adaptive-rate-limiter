@@ -89,11 +89,7 @@ public class RedisTargetQuotaStore implements TargetQuotaStore {
             """;
 
     private static final String TOKEN_SCRIPT = TIME_AND_LIMITS + """
-            local burst = tonumber(ARGV[4])
             local capacity = limit
-            if burst < capacity then
-              capacity = burst
-            end
             if capacity < 1 then
               capacity = 1
             end
@@ -168,7 +164,7 @@ public class RedisTargetQuotaStore implements TargetQuotaStore {
     @Override
     public RateLimitDecision tryAcquire(long targetId, String clientKey, TargetLimitConfig config,
             int effectiveLimit) {
-        int effective = Math.max(1, Math.min(config.maxRequests(), effectiveLimit));
+        int effective = Math.max(1, effectiveLimit);
         String key = baseKey(targetId, clientKey, config);
         long window = config.windowMillis();
         try {
