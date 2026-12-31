@@ -106,6 +106,11 @@ export function ApiActivityPage() {
         actions={<Badge tone="info">Server telemetry</Badge>}
       />
 
+      <p className="text-sm leading-6 text-slate-600">
+        This page proves an external client can call the gateway with its own ID
+        and key, and shows every request that passed through.
+      </p>
+
       <Notice tone="info" title="Traffic provenance">
         Only requests routed through the gateway appear here. Dashboard polling
         and manual limiter checks use separate paths and do not create gateway
@@ -113,13 +118,14 @@ export function ApiActivityPage() {
       </Notice>
 
       {telemetry ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <MetricCard
             label="Gateway requests"
             value={formatInteger(telemetry.totalRequests)}
             helper={`${formatInteger(telemetry.bufferedLogSize)} requests recorded`}
             icon={Activity}
             tone="brand"
+            className="h-full"
           />
           <MetricCard
             label="Allowed"
@@ -127,13 +133,15 @@ export function ApiActivityPage() {
             helper="Gateway decisions allowing the request"
             icon={ShieldCheck}
             tone="emerald"
+            className="h-full"
           />
           <MetricCard
             label="Rejected"
             value={formatInteger(telemetry.rejectedRequests)}
             helper="Gateway decisions emitting 429"
             icon={ShieldX}
-            tone="rose"
+            tone="amber"
+            className="h-full"
           />
           <MetricCard
             label="Errors"
@@ -141,6 +149,7 @@ export function ApiActivityPage() {
             helper="Gateway decisions that errored"
             icon={AlertTriangle}
             tone="amber"
+            className="h-full"
           />
           <MetricCard
             label="Current gateway rate"
@@ -148,6 +157,7 @@ export function ApiActivityPage() {
             helper="Backend-calculated 10-second window"
             icon={Activity}
             tone="violet"
+            className="h-full"
           />
           <MetricCard
             label="Anomaly events"
@@ -155,14 +165,15 @@ export function ApiActivityPage() {
             helper="ML results recorded for gateway targets"
             icon={AlertTriangle}
             tone="amber"
+            className="h-full"
           />
         </div>
       ) : null}
 
-        <RequestTester
-          targets={demoSceneQuery.data?.targets}
-          onRunComplete={refetchAll}
-        />
+      <RequestTester
+        targets={demoSceneQuery.data?.targets}
+        onRunComplete={refetchAll}
+      />
 
       <SectionCard
         title="Recent gateway requests"

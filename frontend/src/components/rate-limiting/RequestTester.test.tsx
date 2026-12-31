@@ -35,6 +35,27 @@ function fillForm(clientId: string, requestCount: string, apiKey?: string) {
 }
 
 describe("RequestTester", () => {
+  it("uses a password field for the API key and target choices from existing targets", () => {
+    render(
+      <RequestTester
+        targets={[
+          { id: 3, name: "Payments API" },
+          { id: 2, name: "Orders API" },
+        ]}
+      />,
+    );
+
+    expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
+    const targetField = screen.getByLabelText("Target ID");
+    expect(targetField.tagName).toBe("SELECT");
+    expect(targetField).toHaveValue("2");
+    expect(
+      within(targetField)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Orders API (2)", "Payments API (3)"]);
+  });
+
   it("rejects invalid inputs before sending requests", () => {
     const sendRequest = vi.fn();
     render(
@@ -132,10 +153,14 @@ describe("RequestTester", () => {
     expect(sendRequest.mock.calls[0]?.[0]).toBe(2);
     expect(sendRequest.mock.calls[0]?.[1]).toBe("phase1-test");
 
+    const allowedRow = screen.getByTestId("request-result-1");
+    expect(
+      within(allowedRow).getByText("200 — Allowed"),
+    ).toHaveClass("border-emerald-200");
     const rejectedRow = screen.getByTestId("request-result-3");
     expect(
-      within(rejectedRow).getByText("429 — Rate limit exceeded"),
-    ).toBeInTheDocument();
+      within(rejectedRow).getByText("429 — Blocked"),
+    ).toHaveClass("border-amber-200");
     expect(within(rejectedRow).getByText("9 ms")).toBeInTheDocument();
     expect(within(rejectedRow).getByText("0")).toBeInTheDocument();
     expect(within(rejectedRow).getByText("1")).toBeInTheDocument();
@@ -169,7 +194,7 @@ describe("RequestTester", () => {
     await waitFor(() => {
       expect(screen.queryByText(/Sending request/i)).not.toBeInTheDocument();
     });
-    expect(screen.getByText("200 — Request accepted")).toBeInTheDocument();
+    expect(screen.getByText("200 — Allowed")).toBeInTheDocument();
   });
 
   it("shows exact 401, 403 and 5xx result states with configuration guidance", async () => {
@@ -209,8 +234,8 @@ describe("RequestTester", () => {
       expect(screen.getByTestId("request-result-3")).toBeInTheDocument();
     });
     expect(
-      within(screen.getByTestId("request-result-1")).getByText(/401.*Authentication failed/),
-    ).toBeInTheDocument();
+      within(screen.getByTestId("request-result-1")).getByText(/401.*Wrong key/),
+    ).toHaveClass("border-rose-200");
     expect(
       within(screen.getByTestId("request-result-2")).getByText(/403.*Request denied/),
     ).toBeInTheDocument();
